@@ -1,6 +1,6 @@
-import type { EquipmentSlot, GameState, ItemInstance, PlayerActionId, RoomNode, StatId, StatMod } from './core/types';
+import type { EquipmentSlot, GameState, ItemInstance, RoomNode, StatId, StatMod } from './core/types';
 import { createRandomSeed } from './core/rng';
-import { movePlayer } from './engine/playerMovement';
+import { ActionCombatController, getCombatDamageMultiplier, type ActionSkillId, type ActionSwingType, type CombatMode } from './engine/combat/actionCombatController';
 import { InputManager } from './input/InputManager';
 import { Camera } from './render/Camera';
 import { CanvasRenderer } from './render/CanvasRenderer';
@@ -12,6 +12,7 @@ import { AFFIXES, BASE_ITEMS, CURSES } from './data/items';
  type HudKey = 'health' | 'character' | 'fps' | 'position';
 type HudPreferences = Record<HudKey, boolean>;
 const HUD_STORAGE_KEY = 'ashen-veil.hud.v1';
+const COMBAT_MODE_STORAGE_KEY = 'ashen-veil.combat-mode.v1';
 const DEFAULT_HUD: HudPreferences = { health: false, character: false, fps: false, position: false };
 const SLOT_LABELS: Record<EquipmentSlot, string> = {
   weapon: 'Weapon', armor: 'Armor', helm: 'Head', gloves: 'Hands', boots: 'Feet', ring1: 'Ring I', ring2: 'Ring II', amulet: 'Amulet',
@@ -34,6 +35,10 @@ function loadHudPreferences(): HudPreferences {
     return { health: value.health === true, character: value.character === true, fps: value.fps === true, position: value.position === true };
   } catch { return { ...DEFAULT_HUD }; }
 }
+function loadCombatMode(): CombatMode {
+  try { return localStorage.getItem(COMBAT_MODE_STORAGE_KEY) === 'advanced' ? 'advanced' : 'beginner'; }
+  catch { return 'beginner'; }
+}
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ?? character);
 }
@@ -42,6 +47,8 @@ export class GameApp {
   private readonly store = new GameStore(createRandomSeed());
   private readonly renderer: CanvasRenderer;
   private readonly camera = new Camera();
+  private readonly actionController = new ActionCombatController();
+  private combatMode: CombatMode = loadCombatMode();
   private readonly input: InputManager;
   private readonly canvas: HTMLCanvasElement;
   private readonly settingsPanel = getElement<HTMLElement>('settings-panel');
@@ -52,10 +59,24 @@ export class GameApp {
   private readonly positionHud = getElement<HTMLElement>('hud-position');
   private readonly interactionPrompt = getElement<HTMLElement>('interaction-prompt');
   private readonly combatOverlay = getElement<HTMLElement>('combat-overlay');
-  private readonly combatActions = getElement<HTMLElement>('combat-actions');
   private readonly combatResult = getElement<HTMLElement>('combat-result');
   private readonly settingsButton = getElement<HTMLButtonElement>('settings-button');
   private readonly fullscreenButton = getElement<HTMLButtonElement>('fullscreen-button');
+  private readonly actionHud = getElement<HTMLElement>('action-hud');
+  private readonly actionTarget = getElement<HTMLElement>('action-target-name');
+  private pointerPosition = { x: 0, y: 0 };
+  private attackHeld = false;
+  private pendingSkills: ActionSkillId[] = [];
+  private pendingDodge = false;
+  private pendingTargetCycle = false;
+  private pendingTargetPick = false;
+  private currentCamera = { x: 0, y: 0 };
+  private currentAimDirection = { x: 1, y: 0 };
+  private selectedTargetId: string | null = null;
+  private cooldownHudTimestamp = 0;
+  private lastMovementSaveTimestamp = 0;
+  private lastDodging = false;
+  private lastSwing: { type: ActionSwingType; direction: { x: number; y: number }; at: number } | null = null;
   private readonly hudPreferences = loadHudPreferences();
   private readonly saveManager = new SaveManager();
   private unsubscribe: (() => void) | null = null;
@@ -87,13 +108,11 @@ export class GameApp {
   constructor() {
     this.canvas = getElement<HTMLCanvasElement>('game-canvas');
     this.renderer = new CanvasRenderer(this.canvas);
-    this.input = new InputManager(
-      () => this.toggleSettings(),
-      () => this.resetPlayerPosition(),
-      () => this.interactWithRoom(),
-      (action) => this.store.performCombatAction(action),
-    );
+    this.input = new InputManager(() => this.toggleSettings());
     this.bindEvents();
+    getElement<HTMLElement>('combat-mode-summary').textContent = this.combatMode === 'beginner'
+      ? 'Aiming assistance ON · 5% lower player damage'
+      : 'Free aim and target selection · full player damage';
     this.applyHudVisibility();
     this.updateFullscreenButton();
     getElement<HTMLButtonElement>('new-run-button').disabled = true;
@@ -112,11 +131,24 @@ export class GameApp {
     this.renderer.destroy();
     document.removeEventListener('fullscreenchange', this.onFullscreenChange);
     window.removeEventListener('keydown', this.onPanelHotkeys);
+    window.removeEventListener('keydown', this.onActionHotkeys);
+    window.removeEventListener('pointerup', this.onGlobalPointerUp);
+    window.removeEventListener('blur', this.onWindowBlur);
   }
 
   private bindEvents(): void {
-    this.settingsButton.addEventListener('click', () => this.openSettings(true));
+    this.settingsButton.addEventListener('click', () => this.openSettings(false));
     getElement<HTMLButtonElement>('settings-close').addEventListener('click', () => this.closeSettings());
+    this.canvas.addEventListener('pointermove', this.onCanvasPointerMove);
+    this.canvas.addEventListener('pointerdown', this.onCanvasPointerDown);
+    this.canvas.addEventListener('contextmenu', this.onCanvasContextMenu);
+    window.addEventListener('pointerup', this.onGlobalPointerUp);
+    window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('keydown', this.onActionHotkeys);
+    document.querySelectorAll<HTMLInputElement>('[data-combat-mode]').forEach((radio) => {
+      radio.checked = radio.dataset.combatMode === this.combatMode;
+      radio.addEventListener('change', () => { if (radio.checked && radio.dataset.combatMode) this.setCombatMode(radio.dataset.combatMode as CombatMode); });
+    });
     this.fullscreenButton.addEventListener('click', () => { void this.toggleFullscreen(); });
     getElement<HTMLButtonElement>('map-button').addEventListener('click', () => this.toggleMap());
     getElement<HTMLButtonElement>('inventory-button').addEventListener('click', () => this.toggleInventory());
@@ -129,15 +161,9 @@ export class GameApp {
     getElement<HTMLButtonElement>('victory-menu-button').addEventListener('click', () => this.returnToMenu());
     getElement<HTMLButtonElement>('combat-continue').addEventListener('click', () => this.store.closeVictory());
     getElement<HTMLButtonElement>('leave-loot-button').addEventListener('click', () => this.closeModal('reward-overlay'));
-    getElement<HTMLButtonElement>('combat-retry').addEventListener('click', () => this.store.retryAfterDefeat());
+    getElement<HTMLButtonElement>('combat-retry').addEventListener('click', () => { this.resetActionState(); this.store.retryAfterDefeat(); });
     getElement<HTMLButtonElement>('combat-continue').addEventListener('keydown', (event) => { if (event.key === 'Enter') this.store.closeVictory(); });
 
-    document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const action = button.dataset.action as PlayerActionId | undefined;
-        if (action) this.store.performCombatAction(action);
-      });
-    });
     document.querySelectorAll<HTMLInputElement>('[data-hud-setting]').forEach((input) => {
       const key = input.dataset.hudSetting as HudKey | undefined;
       if (!key) return;
@@ -187,6 +213,7 @@ export class GameApp {
     this.closeAllPanels();
     this.menuOpen = false;
     this.playing = true;
+    this.resetActionState();
     this.store.newRun(createRandomSeed());
     this.canContinue = true;
     getElement<HTMLElement>('main-menu').classList.add('hidden');
@@ -238,6 +265,7 @@ export class GameApp {
     try {
       const state = await this.saveManager.importJson(file);
       this.store.restore({ ...state, paused: true });
+      this.resetActionState();
       this.closeAllPanels();
       this.playing = true;
       this.menuOpen = false;
@@ -328,6 +356,9 @@ export class GameApp {
   private openSettings(requestFullscreen: boolean): void {
     if (this.settingsOpen) return;
     this.settingsOpen = true;
+    this.attackHeld = false;
+    this.pendingSkills = [];
+    this.pendingDodge = false;
     this.input.clearMovement();
     this.settingsPanel.classList.remove('hidden');
     this.settingsPanel.setAttribute('aria-hidden', 'false');
@@ -391,11 +422,21 @@ export class GameApp {
     this.store.resetPlayerPosition();
   }
 
+  private resetActionState(): void {
+    this.actionController.reset();
+    this.attackHeld = false;
+    this.pendingSkills = [];
+    this.pendingDodge = false;
+    this.pendingTargetCycle = false;
+    this.pendingTargetPick = false;
+    this.selectedTargetId = null;
+    this.lastDodging = false;
+    this.lastSwing = null;
+  }
+
   private interactWithRoom(): void {
     const state = this.store.getState();
     if (!this.playing || state.combat || state.paused) return;
-    const nearby = this.findNearestEnemy(state, 90);
-    if (nearby) { this.input.clearMovement(); this.store.startCombat(nearby.id); return; }
     const room = state.run.rooms.find((candidate) => candidate.id === state.run.currentRoomId);
     if (room && ['rest', 'event'].includes(room.type) && !room.cleared) { this.choiceDismissedForRoom = null; this.openChoice(); }
   }
@@ -423,6 +464,7 @@ export class GameApp {
     getElement<HTMLElement>('hud-character-level').textContent = `LEVEL ${String(state.player.level).padStart(2, '0')}`;
     this.updatePosition(state);
     this.updateCombatInterface(state);
+    this.updateActionHud(state, performance.now());
     this.updateInteractionPrompt(state);
     if (this.playing && state.run.lastMessage && state.run.lastMessage !== this.lastRunMessage) {
       this.lastRunMessage = state.run.lastMessage;
@@ -462,25 +504,25 @@ export class GameApp {
 
   private updateCombatInterface(state: Readonly<GameState>): void {
     const combat = state.combat;
-    this.combatOverlay.classList.toggle('hidden', !combat);
-    if (!combat) { this.lastCombatSignature = ''; return; }
+    const showResultOverlay = Boolean(combat?.result);
+    this.combatOverlay.classList.toggle('hidden', !showResultOverlay);
+    if (!combat || !showResultOverlay) { this.lastCombatSignature = ''; return; }
     const enemy = state.enemies.find((candidate) => candidate.id === combat.enemyId);
     if (!enemy) return;
     const signature = `${combat.turn}|${combat.result}|${combat.log.join('|')}|${enemy.hp}|${state.player.hp}|${enemy.statuses.map((status) => `${status.id}:${status.stacks}`).join(',')}`;
     if (signature === this.lastCombatSignature) return;
     this.lastCombatSignature = signature;
     getElement<HTMLElement>('combat-enemy-name').textContent = enemy.name.toUpperCase();
-    getElement<HTMLElement>('combat-turn').textContent = `TURN ${String(combat.turn).padStart(2, '0')}`;
+    getElement<HTMLElement>('combat-turn').textContent = combat.result === 'defeat' ? 'CHECKPOINT LOST' : 'ENCOUNTER SECURED';
     getElement<HTMLElement>('combat-enemy-hp-fill').style.width = `${Math.max(0, enemy.hp / enemy.maxHp) * 100}%`;
     getElement<HTMLElement>('combat-enemy-hp-value').textContent = `${enemy.hp} / ${enemy.maxHp}`;
     getElement<HTMLElement>('combat-player-hp-value').textContent = `${state.player.hp} / ${state.player.maxHp}`;
-    const statusText = enemy.statuses.length ? enemy.statuses.map((status) => `${status.id.toUpperCase()} ${status.stacks} · ${status.duration}T`).join(' / ') : 'NO ACTIVE EFFECTS';
+    const statusText = enemy.statuses.length ? enemy.statuses.map((status) => `${status.id.toUpperCase()} ${status.stacks} · ${status.duration}s`).join(' / ') : 'NO ACTIVE EFFECTS';
     getElement<HTMLElement>('combat-status').textContent = statusText;
     const logElement = getElement<HTMLUListElement>('combat-log');
     logElement.replaceChildren();
     for (const message of combat.log) { const item = document.createElement('li'); item.textContent = message; logElement.append(item); }
     const finished = combat.result !== null;
-    this.combatActions.classList.toggle('hidden', finished);
     this.combatResult.classList.toggle('hidden', !finished);
     if (combat.result === 'victory') {
       getElement<HTMLElement>('combat-result-title').textContent = 'VICTORY';
@@ -501,7 +543,7 @@ export class GameApp {
     let message = '';
     if (this.playing && !state.combat && !state.paused) {
       const nearby = this.findNearestEnemy(state, 90);
-      if (nearby) message = `E  /  ENGAGE ${nearby.name.toUpperCase()}`;
+      if (nearby) message = `HOSTILE NEARBY  ·  LMB ATTACK  ·  SPACE DODGE`;
       else {
         const room = state.run.rooms.find((candidate) => candidate.id === state.run.currentRoomId);
         if (room && ['rest', 'event'].includes(room.type) && !room.cleared) message = 'E  /  INTERACT';
@@ -703,23 +745,173 @@ export class GameApp {
     const rawDelta = this.previousTimestamp === 0 ? 0 : (timestamp - this.previousTimestamp) / 1000;
     const deltaSeconds = Math.min(rawDelta, 0.05);
     this.previousTimestamp = timestamp;
-    const state = this.store.getState();
-    if (this.playing && !state.paused && !state.combat && state.run.status === 'active' && deltaSeconds > 0) {
-      const movement = this.input.getMovement();
-      if (movement.x !== 0 || movement.y !== 0) {
-        const player = movePlayer(state.player, movement, deltaSeconds, state.map);
-        if (player !== state.player) this.store.setPlayer(player, false);
+    let state = this.store.getState();
+
+    if (this.playing && !state.paused && state.run.status === 'active' && deltaSeconds > 0) {
+      const pointerWorld = { x: this.pointerPosition.x + this.currentCamera.x, y: this.pointerPosition.y + this.currentCamera.y };
+      const pointerAim = { x: pointerWorld.x - state.player.position.x, y: pointerWorld.y - state.player.position.y };
+      const pointerLength = Math.hypot(pointerAim.x, pointerAim.y);
+      const aimDirection = pointerLength > 0.001 ? { x: pointerAim.x / pointerLength, y: pointerAim.y / pointerLength } : this.currentAimDirection;
+      const actionInput = {
+        movement: this.input.getMovement(),
+        aimDirection,
+        attackHeld: this.attackHeld,
+        skillPressed: [...this.pendingSkills],
+        dodgePressed: this.pendingDodge,
+        cycleTarget: this.pendingTargetCycle,
+        pickTargetWorld: this.pendingTargetPick ? pointerWorld : null,
+      };
+      this.pendingSkills = [];
+      this.pendingDodge = false;
+      this.pendingTargetCycle = false;
+      this.pendingTargetPick = false;
+
+      const actionStep = this.actionController.step(state, actionInput, deltaSeconds, this.combatMode);
+      this.currentAimDirection = actionStep.aimDirection;
+      this.selectedTargetId = actionStep.selectedTargetId;
+      this.lastDodging = actionStep.dodging;
+      if (actionStep.swing) this.lastSwing = { type: actionStep.swing, direction: actionStep.aimDirection, at: timestamp };
+      if (actionStep.encounterStarted) this.store.startCombat(actionStep.encounterStarted);
+      this.store.setActionFrame(actionStep.player, actionStep.enemies, false);
+
+      const damageScale = getCombatDamageMultiplier(this.combatMode);
+      for (const hit of actionStep.enemyHits) {
+        this.store.applyRealtimeEnemyHit(hit.enemyId, hit.multiplier, damageScale,
+          hit.statusId ? { id: hit.statusId, stacks: hit.statusStacks ?? 1, duration: hit.statusDuration ?? 2 } : undefined);
       }
+      for (const hit of actionStep.playerHits) {
+        this.store.applyRealtimePlayerHit(hit.enemyId, hit.multiplier,
+          hit.statusId ? { id: hit.statusId, stacks: hit.statusStacks ?? 1, duration: hit.statusDuration ?? 2 } : undefined);
+      }
+      if (actionStep.statusTickDue) this.store.tickActionStatuses();
+      state = this.store.getState();
+      if (state.combat?.result === 'defeat') this.attackHeld = false;
+      this.updateActionHud(state, timestamp);
     }
+
     const latestState = this.store.getState();
+    if (this.canPersist && this.playing && timestamp - this.lastMovementSaveTimestamp >= 2500) {
+      this.lastMovementSaveTimestamp = timestamp;
+      this.queueSave(latestState);
+    }
     if (this.hudPreferences.position) this.updatePosition(latestState);
     this.updateInteractionPrompt(latestState);
     const rect = this.canvas.getBoundingClientRect();
     const camera = this.camera.update(latestState.player, latestState.map, rect.width, rect.height, deltaSeconds);
+    this.currentCamera = camera;
     this.updateFrameRate(timestamp);
-    this.renderer.render(latestState, camera);
+    this.renderer.render(latestState, camera, {
+      aimDirection: this.currentAimDirection,
+      targetId: this.selectedTargetId,
+      dodging: this.lastDodging,
+      activeCombat: Boolean(latestState.combat && !latestState.combat.result),
+      swing: this.lastSwing && timestamp - this.lastSwing.at < 230 ? this.lastSwing.type : null,
+      swingDirection: this.lastSwing?.direction,
+      swingProgress: this.lastSwing ? Math.max(0, 1 - (timestamp - this.lastSwing.at) / 230) : 0,
+    });
     this.animationFrame = requestAnimationFrame(this.frame);
   };
+
+  private onCanvasPointerMove = (event: PointerEvent): void => {
+    const rect = this.canvas.getBoundingClientRect();
+    this.pointerPosition = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+
+  private onCanvasPointerDown = (event: PointerEvent): void => {
+    if (!this.playing || this.settingsOpen || this.mapOpen || this.inventoryOpen || this.rewardOpen || this.choiceOpen) return;
+    this.canvas.focus({ preventScroll: true });
+    this.onCanvasPointerMove(event);
+    if (event.button === 0) { this.attackHeld = true; event.preventDefault(); }
+    if (event.button === 2 && this.combatMode === 'advanced') { this.pendingTargetPick = true; event.preventDefault(); }
+  };
+
+  private onGlobalPointerUp = (event: PointerEvent): void => {
+    if (event.button === 0) this.attackHeld = false;
+  };
+
+  private onWindowBlur = (): void => {
+    this.attackHeld = false;
+    this.input.clearMovement();
+    this.pendingSkills = [];
+    this.pendingDodge = false;
+  };
+
+  private onCanvasContextMenu = (event: MouseEvent): void => { event.preventDefault(); };
+
+  private onActionHotkeys = (event: KeyboardEvent): void => {
+    if (!this.playing || this.settingsOpen || this.mapOpen || this.inventoryOpen || this.rewardOpen || this.choiceOpen || event.repeat) return;
+    const state = this.store.getState();
+    const key = event.key.toLowerCase();
+    if (key === 'q' || key === 'e' || key === 'r') {
+      if (state.combat && !state.combat.result) {
+        this.pendingSkills.push(key as ActionSkillId);
+        event.preventDefault();
+      } else if (key === 'e') {
+        this.interactWithRoom();
+        event.preventDefault();
+      } else if (key === 'r') {
+        this.resetPlayerPosition();
+        event.preventDefault();
+      }
+    } else if (key === ' ') {
+      if (!state.combat || state.combat.result) return;
+      this.pendingDodge = true;
+      event.preventDefault();
+    } else if (key === 'tab') {
+      if (!state.combat || state.combat.result) return;
+      this.pendingTargetCycle = true;
+      event.preventDefault();
+    }
+  };
+
+  private setCombatMode(mode: CombatMode): void {
+    const state = this.store.getState();
+    if (state.combat && !state.combat.result) {
+      document.querySelectorAll<HTMLInputElement>('[data-combat-mode]').forEach((radio) => {
+        radio.checked = radio.dataset.combatMode === this.combatMode;
+      });
+      this.showToast('Combat mode can only be changed between encounters.');
+      return;
+    }
+    this.combatMode = mode;
+    try { localStorage.setItem(COMBAT_MODE_STORAGE_KEY, mode); } catch { /* Session setting still applies. */ }
+    const summary = getElement<HTMLElement>('combat-mode-summary');
+    summary.textContent = mode === 'beginner'
+      ? 'Aiming assistance ON · 5% lower player damage'
+      : 'Free aim and target selection · full player damage';
+    this.showToast(mode === 'beginner' ? 'Beginner combat assistance enabled.' : 'Advanced aiming enabled.');
+  }
+
+  private updateActionHud(state: Readonly<GameState>, timestamp: number): void {
+    const inEncounter = Boolean(this.playing && state.combat && !state.combat.result);
+    this.actionHud.classList.toggle('hidden', !inEncounter);
+    if (!inEncounter) return;
+    const target = state.enemies.find((enemy) => enemy.id === this.selectedTargetId && enemy.hp > 0)
+      ?? state.enemies.find((enemy) => enemy.id === state.combat?.enemyId && enemy.hp > 0)
+      ?? state.enemies.find((enemy) => enemy.hp > 0);
+    if (target) {
+      this.actionTarget.textContent = target.name.toUpperCase();
+      const targetHealth = getElement<HTMLElement>('action-target-health');
+      targetHealth.style.width = `${Math.max(0, target.hp / target.maxHp) * 100}%`;
+      getElement<HTMLElement>('action-target-value').textContent = `${Math.ceil(target.hp)} / ${target.maxHp}`;
+      getElement<HTMLElement>('action-target-tier').textContent = target.tier.toUpperCase();
+      getElement<HTMLElement>('boss-health-wrap').classList.toggle('hidden', target.tier !== 'boss');
+      getElement<HTMLElement>('boss-health-fill').style.width = `${Math.max(0, target.hp / target.maxHp) * 100}%`;
+      getElement<HTMLElement>('boss-health-name').textContent = target.name.toUpperCase();
+    }
+    if (timestamp - this.cooldownHudTimestamp >= 80) {
+      this.cooldownHudTimestamp = timestamp;
+      const cooldowns = this.actionController.getCooldowns();
+      const values: Record<string, number> = { basic: cooldowns.basic, q: cooldowns.q, e: cooldowns.e, r: cooldowns.r, dodge: cooldowns.dodge };
+      for (const [key, remaining] of Object.entries(values)) {
+        const slot = getElement<HTMLElement>(`skill-${key}`);
+        slot.classList.toggle('cooling', remaining > 0.04);
+        const cooldown = slot.querySelector<HTMLElement>('.skill-cooldown');
+        if (cooldown) cooldown.textContent = remaining > 0.04 ? remaining.toFixed(1) : '';
+      }
+      getElement<HTMLElement>('combat-mode-label').textContent = this.combatMode === 'beginner' ? 'BEGINNER ASSIST' : 'ADVANCED AIM';
+    }
+  }
 
   private updateFrameRate(timestamp: number): void {
     if (this.fpsWindowStart === 0) this.fpsWindowStart = timestamp;

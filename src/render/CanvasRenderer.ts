@@ -1,5 +1,7 @@
-import type { CameraState, Enemy, GameState, ViewportSize, WorldMap } from '../core/types';
+import type { CameraState, Enemy, GameState, Vector2, ViewportSize, WorldMap } from '../core/types';
 import { getTile } from '../engine/map';
+
+export interface ActionRenderState { readonly aimDirection?: Vector2; readonly targetId?: string | null; readonly dodging?: boolean; readonly activeCombat?: boolean; readonly swing?: 'basic' | 'q' | 'e' | 'r' | null; readonly swingDirection?: Vector2; readonly swingProgress?: number }
 
 const COLORS = {
   wall: '#202d23',
@@ -37,7 +39,7 @@ export class CanvasRenderer {
     this.context.imageSmoothingEnabled = false;
   };
 
-  render(state: Readonly<GameState>, camera: CameraState): void {
+  render(state: Readonly<GameState>, camera: CameraState, action: ActionRenderState = {}): void {
     const ctx = this.context;
     const { width, height } = this.viewport;
     ctx.setTransform(this.viewport.pixelRatio, 0, 0, this.viewport.pixelRatio, 0, 0);
@@ -49,9 +51,10 @@ export class CanvasRenderer {
     this.drawMap(ctx, state.map, camera, width, height);
     this.drawAmbientMarks(ctx, state.map);
     for (const enemy of state.enemies) {
-      if (enemy.hp > 0) this.drawEnemy(ctx, enemy, state.combat?.enemyId === enemy.id);
+      if (enemy.hp > 0) this.drawEnemy(ctx, enemy, action.targetId === enemy.id || state.combat?.enemyId === enemy.id, Boolean(action.activeCombat));
     }
-    this.drawPlayer(ctx, state.player.position.x, state.player.position.y);
+    this.drawPlayer(ctx, state.player.position.x, state.player.position.y, action);
+    if (action.activeCombat && action.aimDirection) this.drawAimGuide(ctx, state.player.position, action.aimDirection);
     ctx.restore();
     this.drawWorldFrame(ctx, width, height);
   }
@@ -135,11 +138,15 @@ export class CanvasRenderer {
     }
   }
 
-  private drawPlayer(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  private drawPlayer(ctx: CanvasRenderingContext2D, x: number, y: number, action: ActionRenderState): void {
     ctx.save();
     ctx.translate(Math.round(x), Math.round(y));
     ctx.fillStyle = COLORS.playerShadow;
     ctx.beginPath(); ctx.ellipse(1, 8, 15, 7, 0, 0, Math.PI * 2); ctx.fill();
+    if (action.dodging) {
+      ctx.strokeStyle = 'rgba(213,193,132,.82)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(0, 3, 19, 13, 0, 0, Math.PI * 2); ctx.stroke();
+    }
     // Cloak and leather silhouette.
     ctx.fillStyle = '#526348';
     ctx.beginPath(); ctx.moveTo(-10, -2); ctx.lineTo(-7, 9); ctx.lineTo(0, 14); ctx.lineTo(8, 9); ctx.lineTo(10, -2); ctx.closePath(); ctx.fill();
@@ -150,16 +157,59 @@ export class CanvasRenderer {
     ctx.strokeStyle = 'rgba(219, 226, 174, .5)'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(-7, 1); ctx.lineTo(0, 11); ctx.lineTo(7, 1); ctx.stroke();
     ctx.fillStyle = '#aeb88a'; ctx.fillRect(-11, -2, 3, 8); ctx.fillRect(8, -2, 3, 8);
+    this.drawActionEffect(ctx, action);
+    const aim = action.aimDirection ?? { x: 1, y: 0 };
+    ctx.strokeStyle = 'rgba(226,211,163,.72)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(aim.x * 6, aim.y * 6 - 1); ctx.lineTo(aim.x * 20, aim.y * 20 - 1); ctx.stroke();
     ctx.restore();
   }
 
-  private drawEnemy(ctx: CanvasRenderingContext2D, enemy: Enemy, targeted: boolean): void {
+
+  private drawActionEffect(ctx: CanvasRenderingContext2D, action: ActionRenderState): void {
+    if (!action.swing || !action.swingDirection || (action.swingProgress ?? 0) <= 0) return;
+    const progress = Math.max(0, Math.min(1, action.swingProgress ?? 0));
+    const angle = Math.atan2(action.swingDirection.y, action.swingDirection.x);
+    ctx.save();
+    ctx.rotate(angle);
+    ctx.globalAlpha = progress;
+    if (action.swing === 'e') {
+      ctx.strokeStyle = '#b9c98a'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 0, 23, -1.25, 1.25); ctx.stroke();
+      ctx.fillStyle = 'rgba(151,176,111,.14)';
+      ctx.beginPath(); ctx.arc(0, 0, 22, -1.25, 1.25); ctx.closePath(); ctx.fill();
+    } else {
+      const reach = action.swing === 'r' ? 88 : action.swing === 'q' ? 58 : 43;
+      const half = action.swing === 'r' ? .98 : action.swing === 'q' ? .72 : .52;
+      ctx.fillStyle = action.swing === 'r' ? 'rgba(204,110,62,.17)' : 'rgba(229,215,164,.13)';
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, reach, -half, half); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = action.swing === 'r' ? '#d08055' : '#e3d29a';
+      ctx.lineWidth = action.swing === 'r' ? 4 : 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(0, 0, reach, -half, half); ctx.stroke();
+      if (action.swing === 'q') {
+        ctx.strokeStyle = 'rgba(219,207,166,.72)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(10, -15); ctx.quadraticCurveTo(reach + 8, 0, 10, 15); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawEnemy(ctx: CanvasRenderingContext2D, enemy: Enemy, targeted: boolean, activeCombat: boolean): void {
     const { x, y } = enemy.position;
     const radius = enemy.radius;
     const boss = enemy.tier === 'boss';
     const elite = enemy.tier === 'elite';
     ctx.save();
     ctx.translate(Math.round(x), Math.round(y));
+    if (enemy.actionPhase === 'telegraph' && enemy.attackDirection) {
+      const direction = enemy.attackDirection;
+      const center = Math.atan2(direction.y, direction.x);
+      const halfArc = enemy.attackArc ?? .55;
+      const range = enemy.attackRange ?? 78;
+      ctx.fillStyle = `rgba(187, 71, 49, ${0.12 + Math.min(.18, (enemy.actionTimer ?? 0) * .18)})`;
+      ctx.strokeStyle = 'rgba(222, 112, 78, .5)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, range, center - halfArc, center + halfArc); ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
     ctx.fillStyle = 'rgba(5, 10, 6, .48)';
     ctx.beginPath(); ctx.ellipse(1, radius * .55, radius + 7, 7, 0, 0, Math.PI * 2); ctx.fill();
     if (targeted) {
@@ -192,6 +242,28 @@ export class CanvasRenderer {
       ctx.strokeStyle = 'rgba(225, 171, 111, .7)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(-6, 9); ctx.lineTo(0, 13); ctx.lineTo(7, 9); ctx.stroke();
     }
+    if (activeCombat && !boss) {
+      const barWidth = radius * 2.5;
+      ctx.fillStyle = 'rgba(6,9,7,.8)'; ctx.fillRect(-barWidth / 2, -radius - 19, barWidth, 3);
+      ctx.fillStyle = '#b35e47'; ctx.fillRect(-barWidth / 2, -radius - 19, barWidth * Math.max(0, enemy.hp / enemy.maxHp), 3);
+    }
+    if (enemy.actionPhase === 'recover') {
+      ctx.strokeStyle = 'rgba(199,180,127,.32)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(0, 0, radius + 4, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawAimGuide(ctx: CanvasRenderingContext2D, origin: Vector2, direction: Vector2): void {
+    const length = 46;
+    const endX = origin.x + direction.x * length;
+    const endY = origin.y + direction.y * length;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(218,199,150,.32)'; ctx.lineWidth = 1; ctx.setLineDash([3, 5]);
+    ctx.beginPath(); ctx.moveTo(origin.x, origin.y); ctx.lineTo(endX, endY); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(230,211,163,.68)';
+    ctx.beginPath(); ctx.arc(endX, endY, 3, 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
   }
 

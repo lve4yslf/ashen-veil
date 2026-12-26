@@ -5,7 +5,7 @@ export interface StatusDefinition {
   readonly label: string;
   readonly damagePerStack: number;
   readonly armorReductionPerStack: number;
-  readonly stackDecayPerTurn: number;
+  readonly stackDecayPerTick: number;
   readonly blocksAction: boolean;
   readonly description: string;
 }
@@ -16,25 +16,25 @@ export const STATUS_DEFINITIONS: Readonly<Record<StatusId, StatusDefinition>> = 
     label: 'Poison',
     damagePerStack: 2,
     armorReductionPerStack: 0,
-    stackDecayPerTurn: 1,
+    stackDecayPerTick: 1,
     blocksAction: false,
-    description: 'Deals true damage, then loses one stack at the end of the affected combatant’s turn.',
+    description: 'Deals true damage on each one-second tick, then loses one stack.',
   },
   bleed: {
     id: 'bleed',
     label: 'Bleed',
     damagePerStack: 3,
     armorReductionPerStack: 0,
-    stackDecayPerTurn: 1,
+    stackDecayPerTick: 1,
     blocksAction: false,
-    description: 'Deals true damage and loses one stack at the end of the affected combatant’s turn.',
+    description: 'Deals true damage on each one-second tick and loses one stack.',
   },
   corrosion: {
     id: 'corrosion',
     label: 'Corrosion',
     damagePerStack: 0,
     armorReductionPerStack: 3,
-    stackDecayPerTurn: 1,
+    stackDecayPerTick: 1,
     blocksAction: false,
     description: 'Reduces effective armor while active. Base armor is never permanently changed.',
   },
@@ -43,18 +43,18 @@ export const STATUS_DEFINITIONS: Readonly<Record<StatusId, StatusDefinition>> = 
     label: 'Burn',
     damagePerStack: 4,
     armorReductionPerStack: 0,
-    stackDecayPerTurn: 1,
+    stackDecayPerTick: 1,
     blocksAction: false,
-    description: 'Deals true damage and loses one stack at the end of the affected combatant’s turn.',
+    description: 'Deals true damage on each one-second tick and loses one stack.',
   },
   stun: {
     id: 'stun',
     label: 'Stun',
     damagePerStack: 0,
     armorReductionPerStack: 0,
-    stackDecayPerTurn: 0,
+    stackDecayPerTick: 0,
     blocksAction: true,
-    description: 'Prevents the affected combatant from performing its next action.',
+    description: 'Interrupts movement/actions while active.',
   },
 };
 

@@ -12,7 +12,13 @@ export interface Player extends Combatant {
   readonly position: Vector2; readonly radius: number; readonly speed: number; readonly level: number; readonly guarding: boolean;
 }
 export type EnemyTier = 'normal' | 'elite' | 'boss';
-export interface Enemy extends Combatant { readonly definitionId: string; readonly tier: EnemyTier; readonly position: Vector2; readonly radius: number }
+export type EnemyActionPhase = 'chase' | 'telegraph' | 'recover';
+export interface Enemy extends Combatant {
+  readonly definitionId: string; readonly tier: EnemyTier; readonly position: Vector2; readonly radius: number;
+  /** Ephemeral real-time combat presentation state. These fields are safe to omit from older saves. */
+  readonly actionPhase?: EnemyActionPhase; readonly actionTimer?: number; readonly attackDirection?: Vector2;
+  readonly attackRange?: number; readonly attackArc?: number;
+}
 export type PlayerActionId = 'strike' | 'heavy-strike' | 'venom-strike' | 'guard';
 export interface CombatState { readonly enemyId: string; readonly turn: number; readonly log: readonly string[]; readonly result: 'victory' | 'defeat' | null }
 

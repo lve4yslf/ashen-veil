@@ -59,7 +59,7 @@ export function tickStatuses<T extends Combatant>(combatant: T): StatusTickResul
       messages.push(`${definition.label} deals ${actualDamage} true damage to ${combatant.name}.`);
     }
 
-    const nextStacks = Math.max(0, status.stacks - definition.stackDecayPerTurn);
+    const nextStacks = Math.max(0, status.stacks - definition.stackDecayPerTick);
     const nextDuration = Math.max(0, status.duration - 1);
     if (nextStacks > 0 && nextDuration > 0) {
       nextStatuses.push({ ...status, stacks: nextStacks, duration: nextDuration });

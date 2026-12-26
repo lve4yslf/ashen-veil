@@ -1,11 +1,13 @@
 import type {
   BiomeCheckpoint, CombatState, Enemy, EquipmentSlot, EquipmentState, GameState, ItemInstance, Player, PlayerActionId,
-  PlayerSnapshot, RoomNode, RunState, StatId,
+  PlayerSnapshot, RoomNode, RunState, StatId, StatusId,
 } from '../core/types';
 import { EMPTY_RESISTANCES } from '../data/statuses';
 import { ENEMY_DEFINITIONS } from '../data/enemies';
 import { AFFIXES, BASE_ITEMS, CURSES, getEquipmentSlotForItem } from '../data/items';
 import { resolvePlayerAction } from '../engine/combat/combatSystem';
+import { calculateDamage } from '../engine/combat/damageSystem';
+import { applyStatus, tickStatuses } from '../engine/combat/statusSystem';
 import { spreadPoisonOnDeath } from '../engine/combat/poisonSpread';
 import { createDemoMap } from '../engine/map';
 import { SeededRng, createRandomSeed } from '../core/rng';
@@ -119,10 +121,102 @@ export class GameStore {
     if (notify) this.commit(next); else this.state = next;
   }
 
+  /** Updates frame-level simulation state without notifying UI subscribers every animation frame. */
+  setActionFrame(player: Player, enemies: readonly Enemy[], notify = false): void {
+    const next = { ...this.state, player, enemies: [...enemies] };
+    if (notify) this.commit(next); else this.state = next;
+  }
+
+  applyRealtimeEnemyHit(enemyId: string, multiplier: number, damageMultiplier = 1, status?: { id: StatusId; stacks: number; duration: number }): void {
+    const enemy = this.state.enemies.find((candidate) => candidate.id === enemyId && candidate.hp > 0);
+    if (!enemy || this.state.paused || this.state.run.status !== 'active') return;
+    const rng = new SeededRng(this.state.rngState);
+    const damage = calculateDamage(this.state.player, enemy, rng, multiplier * damageMultiplier);
+    let damagedEnemy = damage.target;
+    if (status) damagedEnemy = applyStatus(damagedEnemy, status.id, status.stacks, status.duration, this.state.player.id);
+    let enemies = this.state.enemies.map((candidate) => candidate.id === enemyId ? damagedEnemy : candidate);
+    let run = this.state.run;
+    if (damagedEnemy.hp <= 0) {
+      const poisonSpread = spreadPoisonOnDeath(damagedEnemy, enemies, this.state.map.tileSize);
+      enemies = [...poisonSpread.enemies];
+      const drops = rollRoomRewards(rng, this.currentRoom().type, damagedEnemy.tier);
+      const xpGain = damagedEnemy.tier === 'boss' ? 180 : damagedEnemy.tier === 'elite' ? 70 : 24;
+      run = { ...run, pendingLoot: [...run.pendingLoot, ...drops], xp: run.xp + xpGain, kills: run.kills + 1,
+        lastMessage: `${damagedEnemy.name} defeated. ${drops.length ? 'A reward has fallen.' : 'No equipment found.'}` };
+    }
+    const living = enemies.filter((candidate) => candidate.hp > 0);
+    let combat = this.state.combat;
+    if (living.length === 0) combat = null;
+    else if (combat && !living.some((candidate) => candidate.id === combat?.enemyId) && living[0]) combat = { ...combat, enemyId: living[0].id };
+    let next: GameState = { ...this.state, enemies, combat, run, rngState: rng.getState() };
+    if (living.length === 0) next = this.clearCurrentRoom(next);
+    this.commit(next);
+  }
+
+  applyRealtimePlayerHit(enemyId: string, multiplier: number, status?: { id: StatusId; stacks: number; duration: number }): void {
+    const enemy = this.state.enemies.find((candidate) => candidate.id === enemyId && candidate.hp > 0);
+    if (!enemy || this.state.paused || this.state.player.hp <= 0) return;
+    const rng = new SeededRng(this.state.rngState);
+    const damageResult = calculateDamage(enemy, this.state.player, rng, multiplier);
+    const guardedDamage = this.state.player.guarding ? Math.max(1, Math.ceil(damageResult.damage * 0.45)) : damageResult.damage;
+    let player: Player = { ...damageResult.target, hp: Math.max(0, this.state.player.hp - guardedDamage), guarding: this.state.player.guarding };
+    if (status) player = applyStatus(player, status.id, status.stacks, status.duration, enemy.id);
+    const currentCombat = this.state.combat ?? { enemyId, turn: 0, log: [], result: null as 'victory' | 'defeat' | null };
+    const combat = player.hp <= 0 ? { ...currentCombat, result: 'defeat' as const, log: [...currentCombat.log, `${player.name} has fallen.`].slice(-8) } : currentCombat;
+    this.commit({ ...this.state, player, combat, paused: player.hp <= 0, rngState: rng.getState() });
+  }
+
+  tickActionStatuses(): void {
+    if (this.state.player.statuses.length === 0 && this.state.enemies.every((enemy) => enemy.statuses.length === 0 || enemy.hp <= 0)) return;
+    const playerTick = tickStatuses(this.state.player);
+    const player = playerTick.combatant as Player;
+    const enemiesAtTickStart = [...this.state.enemies];
+    let enemies: Enemy[] = [...enemiesAtTickStart];
+    let run = this.state.run;
+    const poisonDeaths: Enemy[] = [];
+    const rng = new SeededRng(this.state.rngState);
+    for (let index = 0; index < enemiesAtTickStart.length; index += 1) {
+      const original = enemiesAtTickStart[index];
+      if (!original || original.hp <= 0) continue;
+      const tick = tickStatuses(original);
+      const updated = tick.combatant as Enemy;
+      enemies[index] = updated;
+      if (updated.hp <= 0 && original.hp > 0) {
+        if ((tick.damageByStatus.poison ?? 0) > 0) poisonDeaths.push(updated);
+        const drops = rollRoomRewards(rng, this.currentRoom().type, updated.tier);
+        const xpGain = updated.tier === 'boss' ? 180 : updated.tier === 'elite' ? 70 : 24;
+        run = { ...run, pendingLoot: [...run.pendingLoot, ...drops], xp: run.xp + xpGain, kills: run.kills + 1,
+          lastMessage: `${updated.name} succumbed to its wounds.` };
+      }
+    }
+    // Apply spreads after every enemy has taken its tick so fresh poison cannot tick immediately.
+    for (const defeated of poisonDeaths) {
+      const spread = spreadPoisonOnDeath(defeated, enemies, this.state.map.tileSize);
+      enemies = [...spread.enemies];
+    }
+    const living = enemies.filter((enemy) => enemy.hp > 0);
+    const currentCombat = this.state.combat;
+    let combat = currentCombat;
+    if (player.hp <= 0) {
+      const lastEnemyId = currentCombat?.enemyId ?? enemiesAtTickStart[0]?.id;
+      if (lastEnemyId) combat = { enemyId: lastEnemyId, turn: 0, log: [...(currentCombat?.log ?? []), `${player.name} has fallen.`].slice(-8), result: 'defeat' as const };
+    } else if (living.length === 0) combat = null;
+    else if (combat && !living.some((candidate) => candidate.id === combat?.enemyId) && living[0]) combat = { ...combat, enemyId: living[0].id };
+    let next: GameState = { ...this.state, player, enemies, run, combat, paused: player.hp <= 0, rngState: rng.getState() };
+    if (living.length === 0 && player.hp > 0) next = this.clearCurrentRoom(next);
+    this.commit(next);
+  }
+
+  completeRealtimeEncounter(): void {
+    if (this.state.enemies.some((enemy) => enemy.hp > 0)) return;
+    const next = this.clearCurrentRoom({ ...this.state, combat: null, paused: false });
+    this.commit(next);
+  }
+
   startCombat(enemyId: string): void {
     const enemy = this.state.enemies.find((candidate) => candidate.id === enemyId && candidate.hp > 0);
     if (!enemy || this.state.combat || this.state.run.status !== 'active') return;
-    const combat: CombatState = { enemyId, turn: 1, log: [`${enemy.name} blocks your path. Choose your action.`], result: null };
+    const combat: CombatState = { enemyId, turn: 0, log: [`${enemy.name} has entered striking distance.`], result: null };
     this.commit({ ...this.state, paused: false, combat });
   }
 

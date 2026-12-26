@@ -1,4 +1,4 @@
-import type { PlayerActionId, Vector2 } from '../core/types';
+import type { Vector2 } from '../core/types';
 
 const MOVEMENT_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowleft', 'arrowdown', 'arrowright']);
 
@@ -10,9 +10,6 @@ export class InputManager {
 
   constructor(
     private readonly onSettingsToggle: () => void,
-    private readonly onReset: () => void,
-    private readonly onInteract: () => void,
-    private readonly onCombatAction: (action: PlayerActionId) => void,
   ) {
     this.onKeyDownBound = this.onKeyDown.bind(this);
     this.onKeyUpBound = this.onKeyUp.bind(this);
@@ -56,23 +53,7 @@ export class InputManager {
     if (target instanceof HTMLElement && target.closest('input, textarea, select')) return;
     if (MOVEMENT_KEYS.has(key)) event.preventDefault();
     if (event.repeat) return;
-    if (key === 'r') {
-      this.onReset();
-      return;
-    }
-    if (key === 'e') {
-      this.keys.clear();
-      this.onInteract();
-      return;
-    }
-    const combatActions: Record<string, PlayerActionId> = { '1': 'strike', '2': 'heavy-strike', '3': 'venom-strike', '4': 'guard' };
-    const combatAction = combatActions[key];
-    if (combatAction) {
-      event.preventDefault();
-      this.onCombatAction(combatAction);
-      return;
-    }
-    this.keys.add(key);
+    if (MOVEMENT_KEYS.has(key)) this.keys.add(key);
   }
 
   private onKeyUp(event: KeyboardEvent): void {

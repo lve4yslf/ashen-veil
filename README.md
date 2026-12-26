@@ -1,64 +1,67 @@
-# ASHEN VEIL — 2D Roguelike
+# ASHEN VEIL — 2D Action Roguelike
 
-**Phase 2: Biome I Vertical Slice**  
-Version: `0.3.0`  
+**Phase 3: Real-time Action Combat**  
+Version: `0.4.0`  
 Stack: TypeScript · Vite · HTML5 Canvas 2D · IndexedDB · Vitest
 
 Ashen Veil is a standalone browser game. It does not depend on or modify the WILDLANDS project.
 
-## Phase 2 overview
+## Phase 3 overview
 
-Phase 2 turns the Phase 1 combat prototype into a playable expedition through the first biome, **The Verdant Verge**. Existing movement, seeded combat, damage calculations, status effects and poison spread remain in place.
+Phase 3 replaces the previous turn-based encounter loop with real-time, top-down action combat. The player can move during a fight, aim, attack, dodge, use abilities and respond to enemy attack telegraphs. The playable vertical slice remains in **The Verdant Verge**.
 
-### Playable expedition loop
+### Real-time combat
 
-- Start a new expedition or continue a valid saved run.
-- Explore a 7–8 node directed route graph. There are two opening combat routes, then a treasure chamber, an optional event route or a rest room, an elite encounter and the biome boss.
-- The map generator validates node count, reachability, forward-only edges, required room types and a path from every node to the boss.
-- Rooms receive deterministic seeds. Their map layout and contents do not depend on render frame rate.
-- Combat rooms have multiple enemies. Elite and boss rooms use their own enemy definitions and move sets.
-- Clearing rooms opens the connected routes. Treasure and combat rewards are collected before continuing.
+- Movement is continuous and collision-aware. Enemies pursue the player and stop to prepare attacks when in range.
+- Enemy attacks use a readable telegraph phase, a directional hit check and a recovery window. A player can move out of the attack sector or use dodge invulnerability to avoid a hit.
+- Player attacks use range/arc checks and dash-segment checks as their hitbox rules. Enemy radius is used as the hurtbox allowance.
+- Status effects tick in real time (once per second): Poison, Bleed and Burn deal damage over time; Corrosion reduces effective armor without changing base armor; Stun interrupts player movement/actions and enemy behavior.
+- Killing enemies in combat or through a damage-over-time effect grants XP and rolls the room's item rewards. Poison-kill spread remains supported.
 
-### Rooms
+### Combat modes
 
-| Room | Function in Biome I |
-|---|---|
-| Start | Biome checkpoint and route origin |
-| Combat | Two normal enemies; each kill independently rolls its equipment-drop chance |
-| Treasure | Two generated item choices |
-| Event | A trade-off: lose vitality for gold, trade gold for healing, or claim an uncommon relic |
-| Rest | Recover 38 vitality and clear active status effects, or leave without resting |
-| Elite | Thornback Mauler; improved drop chance and gold reward |
-| Boss | The Hollow Warden; guaranteed reward choices and biome victory on defeat |
+Choose a mode in **Settings → Combat**. A mode change is applied between encounters, not while enemies are actively engaged.
 
-### Item generation and equipment
+| Mode | Aiming | Damage output |
+|---|---|---:|
+| Beginner | Automatically aims at the nearest living enemy in assistance range. The player still chooses when to attack or cast a skill. | 95% |
+| Advanced | Free mouse aim; use `Tab` to cycle targets or right-click an enemy to select it. | 100% |
 
-- Static base item definitions are separate from generated item instances.
-- Seven item categories map to eight equipment slots, including two ring slots.
-- Biome I rarity weights: Common 60%, Uncommon 30%, Rare 10%, Epic 0%, Legendary 0%.
-- Affix counts: Common 0, Uncommon 1, Rare 2, Epic 3, Legendary 4. Affixes are weighted, filtered by item slot and item level, and never duplicated on one item.
-- Curse is rolled independently of rarity. A Rare item can therefore also be Cursed.
-- Curses include a tangible benefit and drawback.
-- Inventory capacity is 12 items. Equipment does not consume inventory slots.
-- The inventory panel provides equip, unequip and discard actions, ring-slot selection, affix/curse details and stat comparison against the currently equipped slot.
-- When the inventory is full, rewards remain unclaimed. The game does not silently discard or replace an item; the player can open the pack to discard an item or leave the remaining relics behind.
+The 5% Beginner penalty affects player attack/skill damage only. It does not reduce movement, defense, dodge distance or cooldown recovery.
 
-### Save, continue and checkpoint
+### Current playable skill kit
 
-- Run state is autosaved to IndexedDB after committed gameplay actions such as combat actions, room changes, equipment changes and room decisions.
-- A localStorage fallback is attempted if IndexedDB cannot be used.
-- Continue Run appears only when a valid active run is available.
-- Save files can be exported and imported as JSON from the menu or Settings.
-- Defeat resets the current biome to its checkpoint using a new deterministic seed. Unsecured inventory and biome progress are lost; checkpoint equipment and player progression are restored.
-- Phase 2 contains the Biome I checkpoint loop. Meta currency, persistent stash and multi-biome checkpoints are reserved for Phase 3.
+The current Phase 3 prototype uses one starter character, **The Wanderer**. Phase 4 will introduce the four distinct character archetypes and their own skill kits.
 
-### UI art direction
+| Input | Skill | Function | Cooldown |
+|---|---|---|---:|
+| Left mouse | Ironwood Slash | Repeatable directional melee attack | 0.38 s attack interval |
+| `Q` | Ashen Lunge | Dash forward, damage enemies along the path and apply Bleed | 4.5 s |
+| `E` | Iron Vow | Brief guard; incoming damage is reduced | 7.5 s |
+| `R` | Cinder Sweep | Wide frontal strike that applies Burn | 10 s |
+| `Space` | Evade | Short movement burst with brief invulnerability | 1.15 s |
+| `Tab` | Cycle target | Select the next nearby living enemy (Advanced) | — |
+| Right mouse | Select target | Select an enemy under the cursor (Advanced) | — |
 
-- The UI uses a hand-painted dark-fantasy atlas: aged bronze/wood frames, mossy stone, parchment panels, metallic item-slot frames and symbolic glyphs.
-- The original atlas and cropped panel assets are in `public/assets/ui/`, with cropped action/room glyphs in `public/assets/ui/icons/`.
-- The game uses local system font stacks rather than depending on remote font downloads.
-- Exploration remains fullscreen-first. Health, character, FPS and position HUD elements are hidden by default and can be enabled independently in Settings.
-- Map and inventory are accessible by buttons and keyboard shortcuts.
+The skill timings and damage multipliers are prototype balance values and may change after playtesting.
+
+### HUD, fonts and controls
+
+- A compact action dock appears only during an encounter and shows the current target, its vitality, skill slots and cooldowns. Bosses also display a dedicated health bar.
+- The Settings control is a small floating cog and does not reserve a right-side layout column. The game itself fills the browser viewport; browser fullscreen remains optional in Settings.
+- Display headings use **Cinzel**, body copy uses **Inter**, and combat telemetry uses **IBM Plex Mono**. These fonts are requested from Google Fonts, with local fallback stacks so the game remains usable offline. Remote fonts require an internet connection to load.
+- The optional Health, Character, FPS and Position HUD toggles remain hidden by default.
+
+### Preserved from Phase 2
+
+- Seeded 7–8 node route graph and Biome I rooms: Start, Combat, Treasure, Event, Rest, Elite and Boss.
+- The Thornback Mauler elite and The Hollow Warden boss.
+- Item rarities, affixes, independent curses, inventory, equipment, stat comparisons and loot decisions.
+- IndexedDB autosave with localStorage fallback, Continue Run, JSON import/export and checkpoint reset.
+- Original dark-fantasy UI assets in `public/assets/ui/`.
+- Poison spread, status effects, armor calculation, seeded random state and room progression.
+
+Player movement is also autosaved approximately every 2.5 seconds so a browser close does not require waiting for the next combat or room transition to persist the latest position.
 
 ## Requirements
 
@@ -82,13 +85,17 @@ Open the local URL printed by Vite, normally `http://localhost:5173`.
 | Input | Action |
 |---|---|
 | `W A S D` / Arrow keys | Move |
-| `E` | Engage a nearby enemy; interact with an event/rest room if close enough |
-| `1`–`4` | Strike, Heavy Strike, Venom Strike, Guard |
+| Left mouse (hold) | Basic attack |
+| `Q` / `E` / `R` | Use three active skills during combat |
+| `Space` | Dodge |
+| `Tab` | Cycle target in Advanced mode |
+| Right mouse | Select target in Advanced mode |
+| `E` outside combat | Interact with Event/Rest room |
 | `M` | Open/close route map |
 | `I` | Open/close inventory |
-| `R` | Reset position in the current room (outside combat) |
+| `R` outside combat | Reset to the room's spawn point (debug convenience) |
 | `Esc` | Open/close Settings |
-| Settings button | Open Settings and request browser fullscreen |
+| Settings → Display mode | Request/exit browser fullscreen |
 
 ## Quality checks
 
@@ -109,50 +116,51 @@ npm run verify
 ## Project structure
 
 ```text
-public/assets/ui/         Original UI atlas and cropped art assets
+public/assets/ui/         Original dark-fantasy UI atlas and cropped art assets
 src/
   core/                   Shared types and deterministic RNG
   data/                   Enemy, status, base item, affix and curse catalogs
   engine/
-    combat/               Combat, damage, AI, status and poison spread
+    combat/               Action controller, hit checks, damage, statuses and poison spread
     items/                Item rarity, affix and curse generation
     rooms/                Seeded room graph and graph validator
-  input/                  Keyboard input
-  render/                 Camera and Canvas renderer
+  input/                  Keyboard and mouse interaction
+  render/                 Camera and Canvas renderer with combat telegraphs/effects
   save/                   IndexedDB + localStorage fallback + JSON backup
-  store/                  Game state, room progression, loot and equipment
+  store/                  Game state, real-time combat resolution, rooms, loot and equipment
   GameApp.ts              DOM UI and application orchestration
   main.ts                 Application entry point
-  styles.css              Fullscreen and dark-fantasy UI styling
+  styles.css              Fullscreen, font stacks and dark-fantasy action HUD
 ```
 
 ## Architecture notes
 
-1. Combat calculations, item generation and room graph validation are TypeScript systems separate from DOM rendering.
-2. `GameStore` is the single authority for run state and progression.
-3. Static catalog data lives in `src/data`; item instances only store base/affix/curse IDs and roll results.
-4. Random gameplay decisions use `SeededRng`; room and run seeds are persisted.
-5. Equipment bonuses are recalculated from the base player stats and current equipment. Corrosion continues to modify effective armor without mutating base armor.
-6. `CanvasRenderer` only draws the current state. Combat remains turn-based and never advances inside the render loop.
-7. Saves are made at safe state transitions, not on every animation frame.
+1. The Canvas render loop calls `ActionCombatController.step()` to advance continuous player/enemy movement, cooldowns and enemy behavior.
+2. `GameStore` remains the authority for health, status effects, loot, XP, equipment and run progression. Frame-level positions are applied without notifying UI subscribers every frame.
+3. Attack hits are resolved through directional arcs and dash-segment geometry; walls remain handled by the existing tile collision system.
+4. Enemy AI has Chase, Telegraph and Recover states. Red attack sectors communicate the incoming attack direction/range before damage resolves.
+5. All combat randomness still uses the persisted seeded RNG. Enemy action timing is deterministic from the frame delta and their current state.
+6. Status effects tick once per second in real time. Newly spread poison does not deal its first tick until the next status interval.
+7. Autosave is performed on committed state transitions and at a throttled 2.5-second interval for continuous movement; saves are not written on every frame.
 
 ## Current prototype boundaries
 
-- Only Biome I is playable. Biomes II–VI, meta currency, long-term stash, class selection, skills, recipes, consumables, and full XP/level-up choices are future phases.
-- The room graph uses two bounded route layouts (7 or 8 nodes) for this vertical slice; a seeded optional event branch and room seeds vary between runs.
-- Combat encounters resolve one enemy at a time. A multi-enemy room is cleared after every enemy in that room has been defeated.
+- Only Biome I is playable.
+- Phase 3 provides a single starter character and a prototype skill kit. Character selection, the four proposed archetypes, individual passives, weapon-specific skill modifications and the Hollow Heir's fourth Resonance skill belong to Phase 4.
+- Enemy families currently share a readable chase/telegraph/recover behavior profile with tier-specific timing/range/damage. Distinct multi-pattern boss phases and ranged enemy archetypes are planned for later combat/content work.
+- Sound design, full sprite-sheet animation, advanced hit-stop, damage popups, controller support and expanded accessibility options are not yet implemented.
 - IndexedDB is browser-local storage, not cloud sync. Export the JSON backup before clearing site data or changing browser/device.
 - Browser Fullscreen API can be declined by the browser or exited by the player.
 
 ## Verification performed for this handoff
 
-- Strict TypeScript 5.8.3 check of all application source files passed, including `noUncheckedIndexedAccess`, `noUnusedLocals` and `noUnusedParameters`.
-- A separate deterministic logic harness passed 774 tracked assertions, including validation of 250 generated room graphs, rarity/affix/curse rules and combat progression through the boss. Additional checks passed for event-room reward handling, abandoned ground loot, save-state validation and checkpoint reset after defeat.
-- A 10,000-item deterministic roll sample produced 59.79% Common, 30.38% Uncommon and 9.83% Rare; 3.23% of items were Cursed. No affix slot/item-level violations were found.
-- A 100-seed route sample produced both 7-node and 8-node graphs, each retaining Treasure, Rest, Elite and a reachable Boss.
-- HTML IDs referenced by the application were cross-checked against `index.html`; no required IDs were missing.
-- `npm install` could not complete in this environment (offline cache miss and registry request timeout), so the actual Vitest CLI and Vite production build were not run here. After `npm install` on your machine, run `npm run verify` for the full project checks.
+- Strict TypeScript check of application source passed with `strict`, `noUncheckedIndexedAccess`, `noUnusedLocals` and `noUnusedParameters`.
+- All 11 TypeScript test files also passed strict type-checking using a temporary Vitest type declaration shim because the Vitest package itself could not be installed here.
+- A compiled, local Node.js assertion harness executed 45 checks across the 11 test files; all 45 passed. This is a local compatibility harness, not the official Vitest runner.
+- Static integration audit found 78 unique HTML IDs, no duplicate IDs, all 72 statically referenced GameApp element IDs present, and all six referenced UI icon assets present.
+- A full `npm install` attempt timed out because the package registry could not be reached in this environment. Therefore, the official Vitest CLI and Vite production build were not run here. After `npm install` on your machine, run `npm run verify` for the official project checks.
+- The browser UI was not exercised in a live browser session in this environment; please verify controls and layout locally after installation.
 
 ## Next phase
 
-**Phase 3 — Meta Progression and Biomes II–III** will add persistent meta currency/stash, secure-item rules, upgrade tracks, multi-biome checkpoint/death handling, new status effects and additional biome bosses.
+**Phase 4 — Character System** will add the four proposed playable archetypes (Ashen Vanguard, Veilstrider, Thornweaver and The Hollow Heir), their active skills/passives, character selection, and a first pass of weapon/skill synergies.

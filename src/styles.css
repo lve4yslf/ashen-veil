@@ -1,3 +1,4 @@
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap');
 :root {
   color-scheme: dark;
   --ink: #141b15;
@@ -184,3 +185,81 @@ button:focus-visible, input:focus-visible, label:focus-visible { outline: 2px so
 .node-icon { display: block; width: 27px; height: 30px; object-fit: contain; filter: drop-shadow(0 2px 2px rgba(0,0,0,.25)); }
 .reward-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 12px 0; }.reward-footer .panel-note { margin: 0; flex: 1 1 220px; }
 .menu-button:disabled { opacity: .55; cursor: wait; }
+
+/* Phase 3 — live action HUD and type system. Fonts load remotely with robust local fallbacks. */
+:root {
+  --mono: 'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace;
+  --serif: 'Inter', 'Segoe UI', Arial, sans-serif;
+  --display: 'Cinzel', 'Palatino Linotype', Georgia, serif;
+}
+body { font-family: var(--serif); }
+.settings-button {
+  top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right));
+  width: 36px; height: 36px; border-color: rgba(198,174,120,.38);
+  background: rgba(15,22,16,.72); box-shadow: 0 4px 15px rgba(0,0,0,.28), inset 0 0 0 2px rgba(184,157,99,.05);
+  backdrop-filter: blur(8px);
+}
+.settings-button svg { width: 16px; height: 16px; }
+.settings-button:hover { transform: rotate(18deg) scale(1.04); }
+
+.action-hud {
+  position: absolute; z-index: 12; left: 50%; bottom: max(20px, env(safe-area-inset-bottom));
+  width: min(760px, calc(100vw - 30px)); transform: translateX(-50%);
+  display: grid; justify-items: center; gap: 8px; pointer-events: none;
+}
+.action-dock {
+  width: 100%; min-height: 92px; display: grid; grid-template-columns: minmax(170px, 245px) 1fr;
+  align-items: center; gap: 13px; padding: 9px 12px;
+  border: 1px solid rgba(198,174,120,.42);
+  background: linear-gradient(155deg, rgba(33,39,29,.96), rgba(10,15,11,.97));
+  box-shadow: 0 12px 36px rgba(0,0,0,.48), inset 0 0 0 2px rgba(192,166,110,.055), inset 0 1px rgba(255,255,255,.055);
+  clip-path: polygon(0 0, 98.5% 0, 100% 16%, 100% 100%, 1.5% 100%, 0 84%);
+}
+.target-card { min-width: 0; display: grid; gap: 5px; padding: 2px 10px 2px 7px; border-right: 1px solid rgba(200,179,130,.18); }
+.target-heading { display: flex; justify-content: space-between; gap: 8px; color: #9ca58a; font: 8px var(--mono); letter-spacing: .12em; }
+.target-heading small { color: #c5a76f; font: inherit; }
+.target-card > strong { overflow: hidden; color: #eee3c8; font: 600 11px var(--display); letter-spacing: .055em; text-overflow: ellipsis; white-space: nowrap; }
+.target-health-track, .boss-health-track { height: 5px; overflow: hidden; border: 1px solid rgba(206,174,118,.18); background: rgba(6,9,7,.78); }
+.target-health-track span, .boss-health-track span { display: block; width: 100%; height: 100%; background: linear-gradient(90deg, #7b3b31, #c36d4c); box-shadow: 0 0 12px rgba(177,76,54,.28); transition: width .12s linear; }
+.target-card > small { color: #a8a58f; font: 8px var(--mono); text-align: right; }
+.skill-slots { display: flex; align-items: center; justify-content: center; gap: clamp(5px, 1vw, 10px); }
+.skill-slot {
+  position: relative; width: clamp(48px, 6vw, 62px); height: 61px; display: grid; place-items: center; align-content: center; gap: 2px;
+  overflow: hidden; border: 1px solid rgba(194,170,118,.38); color: #dfd2ad;
+  background: linear-gradient(145deg, rgba(72,72,49,.72), rgba(17,23,16,.95));
+  box-shadow: inset 0 0 0 2px rgba(193,166,109,.055), 0 4px 10px rgba(0,0,0,.23);
+}
+.skill-slot::before { content: ''; position: absolute; inset: 3px; border: 1px solid rgba(211,190,141,.09); pointer-events: none; }
+.skill-slot .skill-symbol { color: #d0b77e; font: 23px/1 Georgia, serif; text-shadow: 0 2px 8px rgba(0,0,0,.55); }
+.skill-slot > small { color: #b4ae96; font: 8px var(--mono); letter-spacing: .1em; }
+.skill-slot .skill-cooldown { position: absolute; inset: auto 0 0; min-height: 0; display: grid; place-items: center; color: #f3e7c9; background: rgba(8,11,9,.82); font: 10px var(--mono); }
+.skill-slot.cooling { filter: saturate(.45); border-color: rgba(130,128,108,.32); }
+.skill-slot.cooling .skill-cooldown { min-height: 20px; padding: 2px; }
+.combat-mode-label { color: #b5a47c; font: 7px var(--mono); letter-spacing: .16em; text-shadow: 0 2px 5px #000; }
+.boss-health-wrap { width: min(440px, 70vw); margin-bottom: 3px; padding: 8px 13px 10px; border: 1px solid rgba(185,111,77,.45); background: rgba(17,17,14,.88); box-shadow: 0 7px 24px rgba(0,0,0,.38); }
+.boss-health-heading { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 7px; color: #e0c8a1; font: 600 10px var(--display); letter-spacing: .1em; }
+.boss-health-heading small { color: #b1846c; font: 7px var(--mono); }
+.boss-health-track { height: 7px; }
+.boss-health-track span { background: linear-gradient(90deg,#54251f,#b44c3a,#d18b5d); }
+
+.combat-mode-option { min-height: 62px; display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid rgba(211,224,196,.09); cursor: pointer; }
+.combat-mode-option input { appearance: none; flex: 0 0 16px; width: 16px; height: 16px; margin: 0; border: 1px solid #8d8a6e; border-radius: 50%; background: #20271d; }
+.combat-mode-option input:checked { border: 4px solid #c6b17d; background: #435339; box-shadow: 0 0 0 2px rgba(198,177,125,.15); }
+.combat-mode-option span { display: grid; gap: 5px; }
+.combat-mode-option strong { color: #d6decf; font: 600 10px var(--display); letter-spacing: .04em; }
+.combat-mode-option small { color: #9ba28e; font: 9px/1.55 var(--serif); }
+
+@media (max-width: 650px) {
+  .action-hud { bottom: max(10px, env(safe-area-inset-bottom)); width: calc(100vw - 14px); }
+  .action-dock { grid-template-columns: 1fr; gap: 8px; padding: 8px; clip-path: none; }
+  .target-card { grid-template-columns: 1fr auto; border-right: 0; padding: 0 2px 6px; border-bottom: 1px solid rgba(200,179,130,.18); }
+  .target-heading { grid-column: 1 / -1; }
+  .target-card > strong { font-size: 9px; }
+  .target-health-track { grid-column: 1 / -1; }
+  .target-card > small { position: absolute; right: 12px; margin-top: 18px; }
+  .skill-slots { gap: 6px; }
+  .skill-slot { width: clamp(43px, 15vw, 57px); height: 49px; }
+  .skill-slot .skill-symbol { font-size: 18px; }
+  .world-tools { top: max(12px,env(safe-area-inset-top)); left: max(12px,env(safe-area-inset-left)); }
+  .settings-button { top: max(13px,env(safe-area-inset-top)); right: max(13px,env(safe-area-inset-right)); width: 34px; height: 34px; }
+}
