@@ -50,7 +50,7 @@ function actionState(enemy = actionEnemy): GameState {
 }
 function actionInput(overrides: Partial<{
   movement: { x: number; y: number }; aimDirection: { x: number; y: number }; attackHeld: boolean;
-  skillPressed: Array<'q' | 'e' | 'r'>; dodgePressed: boolean; cycleTarget: boolean;
+  skillPressed: Array<'q' | 'e' | 'r' | 't'>; dodgePressed: boolean; cycleTarget: boolean;
 }> = {}) {
   return {
     movement: { x: 0, y: 0 }, aimDirection: { x: 1, y: 0 }, attackHeld: false,
@@ -115,4 +115,45 @@ it('prevents movement and skill actions while stunned', () => {
   expect(step.player.position).toEqual(actionPlayer.position);
   expect(step.swing).toBeNull();
   expect(step.enemyHits).toHaveLength(0);
+});
+
+it('Veilstrider Marked Cut selects a nearby foe and delivers a focused strike', () => {
+  const controller = new ActionCombatController();
+  const state = { ...actionState(), player: { ...actionPlayer, characterId: 'veilstrider' as const } };
+  const step = controller.step(state, actionInput({ skillPressed: ['e'] }), 0.05, 'advanced');
+  expect(step.enemyHits).toHaveLength(1);
+  expect(step.enemyHits[0]?.multiplier).toBeGreaterThan(1.5);
+  expect(step.swing).toBe('e');
+});
+
+it('Thornweaver Briar Snare applies its extended Stun duration', () => {
+  const controller = new ActionCombatController();
+  const state = { ...actionState(), player: { ...actionPlayer, characterId: 'thornweaver' as const } };
+  const step = controller.step(state, actionInput({ skillPressed: ['e'] }), 0.05, 'advanced');
+  expect(step.enemyHits[0]?.statusId).toBe('stun');
+  expect(step.enemyHits[0]?.statusDuration).toBe(2);
+});
+
+it('Hollow Heir builds and spends Resonance on a once-per-room special', () => {
+  const controller = new ActionCombatController();
+  const state = {
+    ...actionState(),
+    player: { ...actionPlayer, characterId: 'hollow-heir' as const, resonance: 100, specialUsedThisRoom: false },
+  };
+  const step = controller.step(state, actionInput({ skillPressed: ['t'] }), 0.05, 'advanced');
+  expect(step.swing).toBe('t');
+  expect(step.player.resonance).toBe(0);
+  expect(step.player.specialUsedThisRoom).toBe(true);
+  expect(step.enemyHits[0]?.statusId).toBe('corrosion');
+
+  const secondAttempt = controller.step({ ...state, player: { ...step.player, resonance: 100 } }, actionInput({ skillPressed: ['t'] }), 0.05, 'advanced');
+  expect(secondAttempt.swing).toBeNull();
+  expect(secondAttempt.enemyHits).toHaveLength(0);
+});
+
+it('Hollow Heir gains Resonance from successful basic hits', () => {
+  const controller = new ActionCombatController();
+  const state = { ...actionState(), player: { ...actionPlayer, characterId: 'hollow-heir' as const, resonance: 0 } };
+  const step = controller.step(state, actionInput({ attackHeld: true }), 0.05, 'advanced');
+  expect(step.player.resonance).toBeGreaterThan(0);
 });

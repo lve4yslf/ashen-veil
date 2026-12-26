@@ -1,4 +1,4 @@
-import type { EquipmentSlot, GameState, ItemInstance, RoomNode, StatId, StatMod } from './core/types';
+import type { CharacterId, EquipmentSlot, GameState, ItemInstance, RoomNode, StatId, StatMod } from './core/types';
 import { createRandomSeed } from './core/rng';
 import { ActionCombatController, getCombatDamageMultiplier, type ActionSkillId, type ActionSwingType, type CombatMode } from './engine/combat/actionCombatController';
 import { InputManager } from './input/InputManager';
@@ -8,11 +8,13 @@ import { GameStore, type EventChoice } from './store/gameStore';
 import { SaveManager } from './save/saveManager';
 import { getAvailableRooms, roomLabel } from './engine/rooms/roomGraph';
 import { AFFIXES, BASE_ITEMS, CURSES } from './data/items';
+import { DEFAULT_CHARACTER_ID, getCharacterDefinition, isCharacterId } from './data/characters';
 
  type HudKey = 'health' | 'character' | 'fps' | 'position';
 type HudPreferences = Record<HudKey, boolean>;
 const HUD_STORAGE_KEY = 'ashen-veil.hud.v1';
 const COMBAT_MODE_STORAGE_KEY = 'ashen-veil.combat-mode.v1';
+const CHARACTER_STORAGE_KEY = 'ashen-veil.character.v1';
 const DEFAULT_HUD: HudPreferences = { health: false, character: false, fps: false, position: false };
 const SLOT_LABELS: Record<EquipmentSlot, string> = {
   weapon: 'Weapon', armor: 'Armor', helm: 'Head', gloves: 'Hands', boots: 'Feet', ring1: 'Ring I', ring2: 'Ring II', amulet: 'Amulet',
@@ -39,6 +41,14 @@ function loadCombatMode(): CombatMode {
   try { return localStorage.getItem(COMBAT_MODE_STORAGE_KEY) === 'advanced' ? 'advanced' : 'beginner'; }
   catch { return 'beginner'; }
 }
+
+function loadSelectedCharacter(): CharacterId {
+  try {
+    const stored = localStorage.getItem(CHARACTER_STORAGE_KEY);
+    return isCharacterId(stored) ? stored : DEFAULT_CHARACTER_ID;
+  } catch { return DEFAULT_CHARACTER_ID; }
+}
+
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ?? character);
 }
@@ -49,6 +59,7 @@ export class GameApp {
   private readonly camera = new Camera();
   private readonly actionController = new ActionCombatController();
   private combatMode: CombatMode = loadCombatMode();
+  private selectedCharacterId: CharacterId = loadSelectedCharacter();
   private readonly input: InputManager;
   private readonly canvas: HTMLCanvasElement;
   private readonly settingsPanel = getElement<HTMLElement>('settings-panel');
@@ -114,6 +125,7 @@ export class GameApp {
       ? 'Aiming assistance ON · 5% lower player damage'
       : 'Free aim and target selection · full player damage';
     this.applyHudVisibility();
+    this.updateCharacterSelection();
     this.updateFullscreenButton();
     getElement<HTMLButtonElement>('new-run-button').disabled = true;
     getElement<HTMLButtonElement>('continue-button').disabled = true;
@@ -153,6 +165,9 @@ export class GameApp {
     getElement<HTMLButtonElement>('map-button').addEventListener('click', () => this.toggleMap());
     getElement<HTMLButtonElement>('inventory-button').addEventListener('click', () => this.toggleInventory());
     getElement<HTMLButtonElement>('new-run-button').addEventListener('click', () => this.startNewRun());
+    document.querySelectorAll<HTMLButtonElement>('[data-character-select]').forEach((button) => {
+      button.addEventListener('click', () => this.selectCharacter(button.dataset.characterSelect ?? ''));
+    });
     getElement<HTMLButtonElement>('continue-button').addEventListener('click', () => this.continueRun());
     getElement<HTMLButtonElement>('menu-export-button').addEventListener('click', () => { void this.exportSave(); });
     getElement<HTMLButtonElement>('settings-export-button').addEventListener('click', () => { void this.exportSave(); });
@@ -182,7 +197,10 @@ export class GameApp {
     if (saved) {
       try {
         this.store.restore({ ...saved, paused: true });
+        this.selectedCharacterId = isCharacterId(saved.player.characterId) ? saved.player.characterId : DEFAULT_CHARACTER_ID;
+        this.persistSelectedCharacter();
         this.canContinue = saved.run.status === 'active';
+        this.updateCharacterSelection();
       } catch (error) {
         this.showToast(`Saved expedition could not be loaded: ${error instanceof Error ? error.message : 'Invalid save.'}`);
       }
@@ -214,7 +232,7 @@ export class GameApp {
     this.menuOpen = false;
     this.playing = true;
     this.resetActionState();
-    this.store.newRun(createRandomSeed());
+    this.store.newRun(createRandomSeed(), this.selectedCharacterId);
     this.canContinue = true;
     getElement<HTMLElement>('main-menu').classList.add('hidden');
     this.showToast('A new path opens beneath the roots.');
@@ -241,6 +259,7 @@ export class GameApp {
     getElement<HTMLButtonElement>('continue-button').classList.add('hidden');
     getElement<HTMLButtonElement>('menu-export-button').classList.add('hidden');
     this.canContinue = false;
+    this.updateCharacterSelection();
     void this.saveManager.clear();
     this.syncPaused();
   }
@@ -265,6 +284,9 @@ export class GameApp {
     try {
       const state = await this.saveManager.importJson(file);
       this.store.restore({ ...state, paused: true });
+      this.selectedCharacterId = isCharacterId(state.player.characterId) ? state.player.characterId : DEFAULT_CHARACTER_ID;
+      this.persistSelectedCharacter();
+      this.updateCharacterSelection();
       this.resetActionState();
       this.closeAllPanels();
       this.playing = true;
@@ -286,6 +308,39 @@ export class GameApp {
     if (key === 'm' && this.playing && !this.settingsOpen) { event.preventDefault(); this.toggleMap(); }
     if (key === 'i' && this.playing && !this.settingsOpen) { event.preventDefault(); this.toggleInventory(); }
   };
+
+  private selectCharacter(value: string): void {
+    if (!isCharacterId(value)) return;
+    this.selectedCharacterId = value;
+    this.persistSelectedCharacter();
+    this.updateCharacterSelection();
+  }
+
+  private persistSelectedCharacter(): void {
+    try { localStorage.setItem(CHARACTER_STORAGE_KEY, this.selectedCharacterId); } catch { /* Current selection remains active for this session. */ }
+  }
+
+  private updateCharacterSelection(): void {
+    const character = getCharacterDefinition(this.selectedCharacterId);
+    document.querySelectorAll<HTMLButtonElement>('[data-character-select]').forEach((button) => {
+      const selected = button.dataset.characterSelect === this.selectedCharacterId;
+      button.classList.toggle('selected', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+    const detail = document.getElementById('selected-character-detail');
+    if (detail) {
+      const skillPreview = Object.values(character.skills).filter(Boolean).map((skill) => `<span><b>${skill!.key}</b>${escapeHtml(skill!.name)}</span>`).join('');
+      detail.innerHTML = `<strong>${escapeHtml(character.name)}</strong><span>${escapeHtml(character.title)} · ${escapeHtml(character.role)}</span><p>${escapeHtml(character.summary)}</p><div class="selected-skill-preview">${skillPreview}</div><small>PASSIVE · ${escapeHtml(character.passiveName)} — ${escapeHtml(character.passive)}</small>`;
+    }
+    const start = document.getElementById('new-run-button');
+    if (start) start.innerHTML = `BEGIN AS ${escapeHtml(character.name.toUpperCase())}<small>ENTER THE VERDANT VERGE</small>`;
+    document.querySelectorAll<HTMLButtonElement>('[data-character-select]').forEach((button) => {
+      button.disabled = false;
+      button.classList.remove('selection-locked');
+    });
+    const selectionHint = document.getElementById('roster-hint');
+    if (selectionHint) selectionHint.textContent = this.canContinue ? 'CONTINUE USES YOUR SAVED VESSEL · NEW EXPEDITION USES THIS SELECTION' : 'SELECT A VESSEL FOR YOUR NEXT EXPEDITION';
+  }
 
   private closeAllPanels(): void {
     this.settingsOpen = false; this.mapOpen = false; this.inventoryOpen = false; this.rewardOpen = false; this.choiceOpen = false;
@@ -461,7 +516,7 @@ export class GameApp {
     healthBar.classList.toggle('low-health', healthRatio <= 0.3);
     getElement<HTMLElement>('hud-health-value').textContent = `${state.player.hp} / ${state.player.maxHp}`;
     getElement<HTMLElement>('hud-character-name').textContent = state.player.name.toUpperCase();
-    getElement<HTMLElement>('hud-character-level').textContent = `LEVEL ${String(state.player.level).padStart(2, '0')}`;
+    getElement<HTMLElement>('hud-character-level').textContent = `${getCharacterDefinition(state.player.characterId).role} · LEVEL ${String(state.player.level).padStart(2, '0')}`;
     this.updatePosition(state);
     this.updateCombatInterface(state);
     this.updateActionHud(state, performance.now());
@@ -605,6 +660,10 @@ export class GameApp {
     this.bindItemCardActions(inventoryGrid);
     getElement<HTMLElement>('inventory-summary').textContent = `${run.inventory.length} of ${run.inventoryCapacity} carried item slots used`;
     getElement<HTMLElement>('pack-count').textContent = `${String(run.inventory.length).padStart(2, '0')} / ${run.inventoryCapacity}`;
+    const character = getCharacterDefinition(state.player.characterId);
+    const overview = getElement<HTMLElement>('character-overview');
+    const skillList = Object.values(character.skills).filter(Boolean).map((skill) => `<span><b>${skill!.key}</b><strong>${escapeHtml(skill!.name)}</strong><small>${escapeHtml(skill!.description)}</small></span>`).join('');
+    overview.innerHTML = `<div class="character-overview-heading"><img src="${character.portrait}" alt=""/><div><span class="eyebrow">${escapeHtml(character.role)}</span><h3>${escapeHtml(character.name)}</h3><p>${escapeHtml(character.title)}</p></div></div><div class="character-passive"><strong>${escapeHtml(character.passiveName)}</strong><span>${escapeHtml(character.passive)}</span></div><div class="character-skill-list">${skillList}</div>`;
     const effective = state.player;
     getElement<HTMLElement>('stat-summary').innerHTML = `<span>VITALITY <strong>${effective.hp} / ${effective.maxHp}</strong></span><span>ATTACK <strong>${effective.attack}</strong></span><span>ARMOR <strong>${effective.armor}</strong></span><span>CRITICAL <strong>${Math.round(effective.critChance * 100)}%</strong></span>`;
   }
@@ -808,6 +867,7 @@ export class GameApp {
       swing: this.lastSwing && timestamp - this.lastSwing.at < 230 ? this.lastSwing.type : null,
       swingDirection: this.lastSwing?.direction,
       swingProgress: this.lastSwing ? Math.max(0, 1 - (timestamp - this.lastSwing.at) / 230) : 0,
+      characterId: latestState.player.characterId ?? DEFAULT_CHARACTER_ID,
     });
     this.animationFrame = requestAnimationFrame(this.frame);
   };
@@ -842,8 +902,9 @@ export class GameApp {
     if (!this.playing || this.settingsOpen || this.mapOpen || this.inventoryOpen || this.rewardOpen || this.choiceOpen || event.repeat) return;
     const state = this.store.getState();
     const key = event.key.toLowerCase();
-    if (key === 'q' || key === 'e' || key === 'r') {
+    if (key === 'q' || key === 'e' || key === 'r' || key === 't') {
       if (state.combat && !state.combat.result) {
+        if (key === 't' && state.player.characterId !== 'hollow-heir') return;
         this.pendingSkills.push(key as ActionSkillId);
         event.preventDefault();
       } else if (key === 'e') {
@@ -902,14 +963,37 @@ export class GameApp {
     if (timestamp - this.cooldownHudTimestamp >= 80) {
       this.cooldownHudTimestamp = timestamp;
       const cooldowns = this.actionController.getCooldowns();
-      const values: Record<string, number> = { basic: cooldowns.basic, q: cooldowns.q, e: cooldowns.e, r: cooldowns.r, dodge: cooldowns.dodge };
+      const values: Record<string, number> = { basic: cooldowns.basic, q: cooldowns.q, e: cooldowns.e, r: cooldowns.r, t: cooldowns.t, dodge: cooldowns.dodge };
       for (const [key, remaining] of Object.entries(values)) {
         const slot = getElement<HTMLElement>(`skill-${key}`);
         slot.classList.toggle('cooling', remaining > 0.04);
         const cooldown = slot.querySelector<HTMLElement>('.skill-cooldown');
         if (cooldown) cooldown.textContent = remaining > 0.04 ? remaining.toFixed(1) : '';
       }
-      getElement<HTMLElement>('combat-mode-label').textContent = this.combatMode === 'beginner' ? 'BEGINNER ASSIST' : 'ADVANCED AIM';
+      const character = getCharacterDefinition(state.player.characterId);
+      for (const key of ['q', 'e', 'r'] as const) {
+        const skill = character.skills[key];
+        const slot = getElement<HTMLElement>(`skill-${key}`);
+        if (skill) {
+          slot.querySelector<HTMLElement>('.skill-symbol')!.textContent = skill.symbol;
+          slot.title = `${skill.name} · ${skill.description} · ${skill.key}`;
+          slot.setAttribute('aria-label', `${skill.name}. ${skill.description}`);
+        }
+      }
+      const special = character.skills.t;
+      const specialSlot = getElement<HTMLElement>('skill-t');
+      specialSlot.classList.toggle('hidden', !special);
+      if (special) {
+        specialSlot.querySelector<HTMLElement>('.skill-symbol')!.textContent = special.symbol;
+        specialSlot.title = `${special.name} · ${special.description} · T`;
+        const specialCooldown = specialSlot.querySelector<HTMLElement>('.skill-cooldown');
+        const resonance = Math.round(state.player.resonance ?? 0);
+        const used = state.player.specialUsedThisRoom === true;
+        const ready = resonance >= 100 && !used;
+        specialSlot.classList.toggle('cooling', !ready);
+        if (specialCooldown) specialCooldown.textContent = used ? 'USED' : `${resonance}%`;
+      }
+      getElement<HTMLElement>('combat-mode-label').textContent = `${character.name.toUpperCase()} · ${this.combatMode === 'beginner' ? 'BEGINNER ASSIST' : 'ADVANCED AIM'}`;
     }
   }
 

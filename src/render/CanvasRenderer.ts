@@ -1,7 +1,7 @@
-import type { CameraState, Enemy, GameState, Vector2, ViewportSize, WorldMap } from '../core/types';
+import type { CameraState, CharacterId, Enemy, GameState, Vector2, ViewportSize, WorldMap } from '../core/types';
 import { getTile } from '../engine/map';
 
-export interface ActionRenderState { readonly aimDirection?: Vector2; readonly targetId?: string | null; readonly dodging?: boolean; readonly activeCombat?: boolean; readonly swing?: 'basic' | 'q' | 'e' | 'r' | null; readonly swingDirection?: Vector2; readonly swingProgress?: number }
+export interface ActionRenderState { readonly aimDirection?: Vector2; readonly targetId?: string | null; readonly dodging?: boolean; readonly activeCombat?: boolean; readonly swing?: 'basic' | 'q' | 'e' | 'r' | 't' | null; readonly swingDirection?: Vector2; readonly swingProgress?: number; readonly characterId?: CharacterId }
 
 const COLORS = {
   wall: '#202d23',
@@ -139,31 +139,66 @@ export class CanvasRenderer {
   }
 
   private drawPlayer(ctx: CanvasRenderingContext2D, x: number, y: number, action: ActionRenderState): void {
+    const characterId = action.characterId ?? 'ashen-vanguard';
     ctx.save();
     ctx.translate(Math.round(x), Math.round(y));
     ctx.fillStyle = COLORS.playerShadow;
-    ctx.beginPath(); ctx.ellipse(1, 8, 15, 7, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(1, 8, 16, 7, 0, 0, Math.PI * 2); ctx.fill();
     if (action.dodging) {
-      ctx.strokeStyle = 'rgba(213,193,132,.82)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.ellipse(0, 3, 19, 13, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = characterId === 'hollow-heir' ? 'rgba(181,153,227,.9)' : 'rgba(213,193,132,.82)';
+      ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(0, 3, 20, 14, 0, 0, Math.PI * 2); ctx.stroke();
     }
-    // Cloak and leather silhouette.
-    ctx.fillStyle = '#526348';
-    ctx.beginPath(); ctx.moveTo(-10, -2); ctx.lineTo(-7, 9); ctx.lineTo(0, 14); ctx.lineTo(8, 9); ctx.lineTo(10, -2); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#8a9d70'; ctx.fillRect(-7, -4, 14, 13);
-    ctx.fillStyle = '#354632'; ctx.fillRect(-5, -2, 10, 10);
-    ctx.fillStyle = '#c9c69c'; ctx.beginPath(); ctx.arc(0, -8, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#e7e1bb'; ctx.fillRect(2, -9, 2, 2);
-    ctx.strokeStyle = 'rgba(219, 226, 174, .5)'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(-7, 1); ctx.lineTo(0, 11); ctx.lineTo(7, 1); ctx.stroke();
-    ctx.fillStyle = '#aeb88a'; ctx.fillRect(-11, -2, 3, 8); ctx.fillRect(8, -2, 3, 8);
+
+    if (characterId === 'ashen-vanguard') {
+      // Heavy plated shoulders, a long ash cloak and the unmistakable shield silhouette.
+      ctx.fillStyle = '#38433e';
+      ctx.beginPath(); ctx.moveTo(-11,-2); ctx.lineTo(-9,10); ctx.lineTo(0,15); ctx.lineTo(9,10); ctx.lineTo(11,-2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#7b8980'; ctx.fillRect(-8,-6,16,15);
+      ctx.fillStyle = '#a6b0a2'; ctx.fillRect(-7,-7,14,5);
+      ctx.fillStyle = '#4d5c54'; ctx.fillRect(-5,-1,10,10);
+      ctx.fillStyle = '#b2b7a5'; ctx.beginPath(); ctx.arc(0,-10,6,0,Math.PI*2); ctx.fill();
+      ctx.strokeStyle = '#d1c69c'; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(-9,-3); ctx.lineTo(-13,6); ctx.lineTo(-10,12); ctx.stroke();
+      ctx.fillStyle = '#87958a'; ctx.beginPath(); ctx.moveTo(9,-4); ctx.lineTo(19,-1); ctx.lineTo(18,13); ctx.lineTo(10,16); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#d2c39a'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(14,1); ctx.lineTo(14,10); ctx.moveTo(11,5); ctx.lineTo(17,5); ctx.stroke();
+    } else if (characterId === 'veilstrider') {
+      // Narrow hood and twin blades for the faster duelist.
+      ctx.fillStyle = '#29302b'; ctx.beginPath(); ctx.moveTo(-11,-3); ctx.lineTo(-8,10); ctx.lineTo(0,15); ctx.lineTo(8,10); ctx.lineTo(11,-3); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#485247'; ctx.beginPath(); ctx.moveTo(-9,-6); ctx.lineTo(-5,-16); ctx.lineTo(5,-16); ctx.lineTo(10,-5); ctx.lineTo(6,2); ctx.lineTo(-7,2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#c7b99e'; ctx.fillRect(-4,-8,8,3);
+      ctx.fillStyle = '#7c8b72'; ctx.fillRect(-6,0,12,11);
+      ctx.strokeStyle = '#b6c1a3'; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(-10,-1); ctx.lineTo(-19,9); ctx.moveTo(10,-1); ctx.lineTo(19,9); ctx.stroke();
+      ctx.strokeStyle = '#e1dfc5'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(-19,9); ctx.lineTo(-23,17); ctx.moveTo(19,9); ctx.lineTo(23,17); ctx.stroke();
+    } else if (characterId === 'thornweaver') {
+      // Flowing robe, leaf mantle and a crooked staff.
+      ctx.fillStyle = '#45513a'; ctx.beginPath(); ctx.moveTo(-9,-5); ctx.lineTo(-14,13); ctx.lineTo(0,17); ctx.lineTo(14,13); ctx.lineTo(9,-5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#849866'; ctx.beginPath(); ctx.moveTo(-7,-5); ctx.lineTo(0,11); ctx.lineTo(7,-5); ctx.lineTo(5,7); ctx.lineTo(-5,7); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#c9bd91'; ctx.beginPath(); ctx.arc(0,-10,5,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#334433'; ctx.beginPath(); ctx.moveTo(-7,-12); ctx.quadraticCurveTo(0,-23,8,-12); ctx.lineTo(7,-5); ctx.lineTo(-7,-5); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#aebd83'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(12,-12); ctx.lineTo(15,17); ctx.stroke();
+      ctx.fillStyle = '#9fbd75'; ctx.beginPath(); ctx.ellipse(11,-13,4,7,-.5,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#bfd393'; ctx.beginPath(); ctx.arc(-10,2,2.4,0,Math.PI*2); ctx.arc(9,7,2,0,Math.PI*2); ctx.fill();
+    } else {
+      // Pale mask, torn spectral mantle and a violet fissure at the heart.
+      ctx.fillStyle = '#292631'; ctx.beginPath(); ctx.moveTo(-12,-4); ctx.lineTo(-15,10); ctx.lineTo(-3,18); ctx.lineTo(12,11); ctx.lineTo(10,-5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#706783'; ctx.beginPath(); ctx.moveTo(-9,-8); ctx.lineTo(-5,-17); ctx.lineTo(7,-17); ctx.lineTo(11,-7); ctx.lineTo(7,5); ctx.lineTo(-7,5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ddd5d8'; ctx.beginPath(); ctx.ellipse(1,-9,5,7,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#31273b'; ctx.fillRect(-2,-11,2,2); ctx.fillRect(3,-11,2,2);
+      ctx.strokeStyle = 'rgba(186,157,226,.9)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0,-1); ctx.lineTo(0,10); ctx.stroke();
+      ctx.fillStyle = '#b79bda'; ctx.beginPath(); ctx.arc(0,3,2.5,0,Math.PI*2); ctx.fill();
+      ctx.strokeStyle = 'rgba(183,154,224,.75)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(-12,4); ctx.quadraticCurveTo(-21,9,-17,17); ctx.moveTo(11,2); ctx.quadraticCurveTo(21,9,16,17); ctx.stroke();
+    }
+
     this.drawActionEffect(ctx, action);
     const aim = action.aimDirection ?? { x: 1, y: 0 };
-    ctx.strokeStyle = 'rgba(226,211,163,.72)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    ctx.strokeStyle = characterId === 'hollow-heir' ? 'rgba(190,160,235,.82)' : characterId === 'thornweaver' ? 'rgba(172,209,126,.78)' : 'rgba(226,211,163,.72)';
+    ctx.lineWidth = 2; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(aim.x * 6, aim.y * 6 - 1); ctx.lineTo(aim.x * 20, aim.y * 20 - 1); ctx.stroke();
+    if (characterId === 'hollow-heir' && (action.swing === 't' || action.swingProgress && action.swingProgress > .8)) {
+      ctx.strokeStyle = 'rgba(194,164,240,.48)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(0,0,22,0,Math.PI*2); ctx.stroke();
+    }
     ctx.restore();
   }
-
 
   private drawActionEffect(ctx: CanvasRenderingContext2D, action: ActionRenderState): void {
     if (!action.swing || !action.swingDirection || (action.swingProgress ?? 0) <= 0) return;
@@ -172,17 +207,22 @@ export class CanvasRenderer {
     ctx.save();
     ctx.rotate(angle);
     ctx.globalAlpha = progress;
-    if (action.swing === 'e') {
-      ctx.strokeStyle = '#b9c98a'; ctx.lineWidth = 3;
+    if (action.swing === 't') {
+      ctx.strokeStyle = '#c3a2ed'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(0, 0, 92 * (1 - progress * .18), 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(190,160,235,.62)'; ctx.lineWidth = 2;
+      for (let index = 0; index < 8; index += 1) { const angle = index * Math.PI / 4; ctx.beginPath(); ctx.moveTo(Math.cos(angle) * 18, Math.sin(angle) * 18); ctx.lineTo(Math.cos(angle) * 80, Math.sin(angle) * 80); ctx.stroke(); }
+    } else if (action.swing === 'e') {
+      ctx.strokeStyle = action.characterId === 'hollow-heir' ? '#b69bdd' : '#b9c98a'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(0, 0, 23, -1.25, 1.25); ctx.stroke();
       ctx.fillStyle = 'rgba(151,176,111,.14)';
       ctx.beginPath(); ctx.arc(0, 0, 22, -1.25, 1.25); ctx.closePath(); ctx.fill();
     } else {
       const reach = action.swing === 'r' ? 88 : action.swing === 'q' ? 58 : 43;
       const half = action.swing === 'r' ? .98 : action.swing === 'q' ? .72 : .52;
-      ctx.fillStyle = action.swing === 'r' ? 'rgba(204,110,62,.17)' : 'rgba(229,215,164,.13)';
+      ctx.fillStyle = action.characterId === 'hollow-heir' ? 'rgba(165,133,210,.18)' : action.characterId === 'thornweaver' ? 'rgba(143,180,103,.18)' : action.swing === 'r' ? 'rgba(204,110,62,.17)' : 'rgba(229,215,164,.13)';
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, reach, -half, half); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = action.swing === 'r' ? '#d08055' : '#e3d29a';
+      ctx.strokeStyle = action.characterId === 'hollow-heir' ? '#b69bdd' : action.characterId === 'thornweaver' ? '#a3c77c' : action.swing === 'r' ? '#d08055' : '#e3d29a';
       ctx.lineWidth = action.swing === 'r' ? 4 : 3;
       ctx.lineCap = 'round';
       ctx.beginPath(); ctx.arc(0, 0, reach, -half, half); ctx.stroke();

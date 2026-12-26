@@ -4,8 +4,8 @@ import { movePlayer } from '../playerMovement';
 import { hasStatus } from './statusSystem';
 
 export type CombatMode = 'beginner' | 'advanced';
-export type ActionSkillId = 'q' | 'e' | 'r';
-export type ActionSwingType = 'basic' | 'q' | 'e' | 'r';
+export type ActionSkillId = 'q' | 'e' | 'r' | 't';
+export type ActionSwingType = 'basic' | 'q' | 'e' | 'r' | 't';
 
 export interface ActionInputFrame {
   readonly movement: Vector2;
@@ -38,6 +38,7 @@ export interface ActionCooldowns {
   readonly q: number;
   readonly e: number;
   readonly r: number;
+  readonly t: number;
   readonly dodge: number;
 }
 
@@ -152,7 +153,7 @@ function getNearestEnemy(player: Player, enemies: readonly Enemy[], maxDistance:
 
 export class ActionCombatController {
   private basicCooldown = 0;
-  private skillCooldowns: Record<ActionSkillId, number> = { q: 0, e: 0, r: 0 };
+  private skillCooldowns: Record<ActionSkillId, number> = { q: 0, e: 0, r: 0, t: 0 };
   private dodgeCooldown = 0;
   private dodgeRemaining = 0;
   private invulnerabilityRemaining = 0;
@@ -164,7 +165,7 @@ export class ActionCombatController {
 
   reset(): void {
     this.basicCooldown = 0;
-    this.skillCooldowns = { q: 0, e: 0, r: 0 };
+    this.skillCooldowns = { q: 0, e: 0, r: 0, t: 0 };
     this.dodgeCooldown = 0;
     this.dodgeRemaining = 0;
     this.invulnerabilityRemaining = 0;
@@ -180,6 +181,7 @@ export class ActionCombatController {
       q: Math.max(0, this.skillCooldowns.q),
       e: Math.max(0, this.skillCooldowns.e),
       r: Math.max(0, this.skillCooldowns.r),
+      t: Math.max(0, this.skillCooldowns.t),
       dodge: Math.max(0, this.dodgeCooldown),
     };
   }
@@ -190,7 +192,7 @@ export class ActionCombatController {
     this.dodgeCooldown = Math.max(0, this.dodgeCooldown - delta);
     this.invulnerabilityRemaining = Math.max(0, this.invulnerabilityRemaining - delta);
     this.guardRemaining = Math.max(0, this.guardRemaining - delta);
-    for (const skill of ['q', 'e', 'r'] as const) this.skillCooldowns[skill] = Math.max(0, this.skillCooldowns[skill] - delta);
+    for (const skill of ['q', 'e', 'r', 't'] as const) this.skillCooldowns[skill] = Math.max(0, this.skillCooldowns[skill] - delta);
 
     let player: Player = { ...state.player, guarding: this.guardRemaining > 0 };
     let aimDirection = normalizeVector(input.aimDirection);
@@ -242,39 +244,128 @@ export class ActionCombatController {
     let swing: ActionSwingType | null = null;
     const activeEncounter = Boolean(state.combat || encounterStarted);
 
+    const characterId = player.characterId ?? 'ashen-vanguard';
+    const addStatus = (statusId: StatusId, duration: number): { statusId: StatusId; statusDuration: number } => ({
+      statusId,
+      statusDuration: Math.floor(duration) + (characterId === 'thornweaver' && (statusId === 'poison' || statusId === 'stun') ? 1 : 0),
+    });
+    const awardResonance = (hits: readonly Enemy[], amountPerHit: number): void => {
+      if (characterId !== 'hollow-heir' || hits.length === 0) return;
+      const markedBonus = hits.filter((enemy) => enemy.statuses.length > 0).length * 3;
+      const resonance = Math.min(100, (player.resonance ?? 0) + hits.length * amountPerHit + markedBonus);
+      player = { ...player, resonance };
+    };
+    const addHits = (hits: readonly Enemy[], multiplier: number, statusId?: StatusId, stacks = 1, duration = 2): void => {
+      for (const enemy of hits) {
+        const status = statusId ? addStatus(statusId, duration) : null;
+        enemyHits.push({ enemyId: enemy.id, multiplier, ...(status ? { statusId: status.statusId, statusStacks: stacks, statusDuration: status.statusDuration } : {}) });
+      }
+    };
+
     if (activeEncounter && !hasStatus(player, 'stun')) {
       if (input.attackHeld && this.basicCooldown <= 0) {
-        const hits = livingEnemies.filter((enemy) => isWithinArc(player.position, enemy.position, aimDirection, 70, 0.62, enemy.radius * 0.5));
+        const range = characterId === 'thornweaver' ? 146 : characterId === 'hollow-heir' ? 116 : 70;
+        const halfArc = characterId === 'thornweaver' ? 0.28 : characterId === 'hollow-heir' ? 0.42 : characterId === 'veilstrider' ? 0.7 : 0.62;
+        const hits = livingEnemies.filter((enemy) => isWithinArc(player.position, enemy.position, aimDirection, range, halfArc, enemy.radius * 0.5));
         if (hits.length > 0) {
-          for (const enemy of hits.slice(0, 2)) enemyHits.push({ enemyId: enemy.id, multiplier: 1 });
-          this.basicCooldown = 0.38;
+          const multiplier = characterId === 'thornweaver' ? 0.82 : characterId === 'ashen-vanguard' ? 1.08 : 1;
+          addHits(hits.slice(0, characterId === 'thornweaver' ? 1 : 2), multiplier);
+          awardResonance(hits, 10);
+          this.basicCooldown = characterId === 'veilstrider' ? 0.31 : characterId === 'thornweaver' ? 0.52 : 0.4;
           swing = 'basic';
         }
       }
 
       for (const skill of input.skillPressed) {
+        if (skill === 't') {
+          if (characterId !== 'hollow-heir' || (player.resonance ?? 0) < 100 || player.specialUsedThisRoom) continue;
+          swing = 't';
+          const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 166 + enemy.radius);
+          addHits(hits, 2.25, 'corrosion', 2, 4);
+          player = { ...player, resonance: 0, specialUsedThisRoom: true };
+          this.skillCooldowns.t = 0;
+          this.invulnerabilityRemaining = Math.max(this.invulnerabilityRemaining, 0.24);
+          break;
+        }
         if (this.skillCooldowns[skill] > 0) continue;
+        const skillHitStart = enemyHits.length;
+
         if (skill === 'q') {
           swing = 'q';
-          const start = player.position;
-          player = movePlayerDistance(player, aimDirection, 118, state.map);
-          const end = player.position;
-          const hits = livingEnemies.filter((enemy) => distanceToSegment(enemy.position, start, end) <= enemy.radius + 23);
-          for (const enemy of hits) enemyHits.push({ enemyId: enemy.id, multiplier: 1.28, statusId: 'bleed', statusStacks: 1, statusDuration: 2 });
-          this.skillCooldowns.q = 4.5;
+          if (characterId === 'ashen-vanguard') {
+            const start = player.position;
+            player = movePlayerDistance(player, aimDirection, 118, state.map);
+            const hits = livingEnemies.filter((enemy) => distanceToSegment(enemy.position, start, player.position) <= enemy.radius + 23);
+            addHits(hits, 1.28, 'bleed', 1, 2);
+            this.skillCooldowns.q = 4.5;
+            this.invulnerabilityRemaining = Math.max(this.invulnerabilityRemaining, 0.12);
+          } else if (characterId === 'veilstrider') {
+            const start = player.position;
+            player = movePlayerDistance(player, aimDirection, 150, state.map);
+            const hits = livingEnemies.filter((enemy) => distanceToSegment(enemy.position, start, player.position) <= enemy.radius + 20);
+            addHits(hits.slice(0, 3), 1.18, 'bleed', 1, 2);
+            this.skillCooldowns.q = 4.1;
+            this.invulnerabilityRemaining = Math.max(this.invulnerabilityRemaining, 0.16);
+          } else if (characterId === 'thornweaver') {
+            const end = { x: player.position.x + aimDirection.x * 190, y: player.position.y + aimDirection.y * 190 };
+            const hits = livingEnemies.filter((enemy) => distanceToSegment(enemy.position, player.position, end) <= enemy.radius + 11);
+            addHits(hits.slice(0, 4), 1.08, 'poison', 2, 4);
+            this.skillCooldowns.q = 3.8;
+          } else {
+            const end = { x: player.position.x + aimDirection.x * 188, y: player.position.y + aimDirection.y * 188 };
+            const hits = livingEnemies.filter((enemy) => distanceToSegment(enemy.position, player.position, end) <= enemy.radius + 15);
+            addHits(hits.slice(0, 4), 1.28, 'corrosion', 1, 3);
+            this.skillCooldowns.q = 4.4;
+          }
+          awardResonance(livingEnemies.filter((enemy) => enemyHits.slice(skillHitStart).some((hit) => hit.enemyId === enemy.id)), 15);
           this.dodgeDirection = aimDirection;
-          this.dodgeRemaining = 0.09;
-          this.invulnerabilityRemaining = Math.max(this.invulnerabilityRemaining, 0.12);
+          if (characterId === 'ashen-vanguard') this.dodgeRemaining = 0.09;
         } else if (skill === 'e') {
           swing = 'e';
-          this.guardRemaining = 1.45;
-          player = { ...player, guarding: true };
-          this.skillCooldowns.e = 7.5;
+          if (characterId === 'ashen-vanguard') {
+            this.guardRemaining = 1.45;
+            player = { ...player, guarding: true };
+            this.skillCooldowns.e = 7.5;
+          } else if (characterId === 'veilstrider') {
+            const candidates = livingEnemies.map((enemy) => ({ enemy, distance: Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) }))
+              .filter((entry) => entry.distance <= 134)
+              .sort((a, b) => a.distance - b.distance);
+            const selected = candidates.find((entry) => entry.enemy.id === this.selectedTargetId)?.enemy ?? candidates[0]?.enemy;
+            if (selected) addHits([selected], selected.hp / selected.maxHp <= 0.4 ? 2.05 : 1.72, 'bleed', 1, 3);
+            this.skillCooldowns.e = 6.8;
+          } else if (characterId === 'thornweaver') {
+            const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 108 + enemy.radius);
+            addHits(hits, 0.55, 'stun', 1, 1.5);
+            this.skillCooldowns.e = 8.2;
+          } else {
+            const start = player.position;
+            player = movePlayerDistance(player, aimDirection, 124, state.map);
+            const hits = livingEnemies.filter((enemy) => distanceToSegment(enemy.position, start, player.position) <= enemy.radius + 18);
+            addHits(hits.slice(0, 2), 1.05, 'corrosion', 1, 2);
+            this.invulnerabilityRemaining = Math.max(this.invulnerabilityRemaining, 0.3);
+            this.skillCooldowns.e = 6.4;
+          }
+          awardResonance(livingEnemies.filter((enemy) => enemyHits.slice(skillHitStart).some((hit) => hit.enemyId === enemy.id)), 12);
         } else if (skill === 'r') {
           swing = 'r';
-          const hits = livingEnemies.filter((enemy) => isWithinArc(player.position, enemy.position, aimDirection, 124, 1.02, enemy.radius));
-          for (const enemy of hits) enemyHits.push({ enemyId: enemy.id, multiplier: 1.58, statusId: 'burn', statusStacks: 1, statusDuration: 3 });
-          this.skillCooldowns.r = 10;
+          if (characterId === 'ashen-vanguard') {
+            const hits = livingEnemies.filter((enemy) => isWithinArc(player.position, enemy.position, aimDirection, 124, 1.02, enemy.radius));
+            addHits(hits, 1.58, 'burn', 1, 3);
+            this.skillCooldowns.r = 10;
+          } else if (characterId === 'veilstrider') {
+            const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 96 + enemy.radius);
+            addHits(hits, 1.28, 'bleed', 1, 2);
+            this.skillCooldowns.r = 9.6;
+          } else if (characterId === 'thornweaver') {
+            const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 116 + enemy.radius);
+            addHits(hits, 1.48, 'poison', 2, 4);
+            this.skillCooldowns.r = 11;
+          } else {
+            const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 112 + enemy.radius);
+            addHits(hits, 1.28, 'stun', 1, 1.5);
+            this.skillCooldowns.r = 11.5;
+          }
+          awardResonance(livingEnemies.filter((enemy) => enemyHits.slice(skillHitStart).some((hit) => hit.enemyId === enemy.id)), 22);
         }
         break;
       }

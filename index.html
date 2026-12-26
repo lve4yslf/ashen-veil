@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#10130f" />
-    <meta name="description" content="Ashen Veil — a dark fantasy roguelike expedition through the Verdant Verge." />
-    <title>Ashen Veil</title>
+    <meta name="description" content="Ashen Veil — a dark fantasy action roguelike with four playable vessels and real-time combat." />
+    <title>Ashen Veil — The Four Vessels</title>
   </head>
   <body>
     <main id="app" class="game-shell">
@@ -50,7 +50,8 @@
             <div id="skill-basic" class="skill-slot" title="Basic attack · Left mouse button"><span class="skill-symbol">⚔</span><small>LMB</small><span class="skill-cooldown"></span></div>
             <div id="skill-q" class="skill-slot" title="Ashen Lunge · Dash and apply bleed · Q"><span class="skill-symbol">➶</span><small>Q</small><span class="skill-cooldown"></span></div>
             <div id="skill-e" class="skill-slot" title="Iron Vow · Guard briefly · E"><span class="skill-symbol">◈</span><small>E</small><span class="skill-cooldown"></span></div>
-            <div id="skill-r" class="skill-slot" title="Cinder Sweep · Wide burning strike · R"><span class="skill-symbol">✦</span><small>R</small><span class="skill-cooldown"></span></div>
+            <div id="skill-r" class="skill-slot" title="Character skill · R"><span class="skill-symbol">✦</span><small>R</small><span class="skill-cooldown"></span></div>
+            <div id="skill-t" class="skill-slot hidden" title="Veil Collapse · T"><span class="skill-symbol">✧</span><small>T</small><span class="skill-cooldown"></span></div>
             <div id="skill-dodge" class="skill-slot" title="Evade · Space"><span class="skill-symbol">»</span><small>SPACE</small><span class="skill-cooldown"></span></div>
           </div>
         </div>
@@ -67,6 +68,28 @@
           <div class="menu-title-wrap"><span class="menu-sigil">✧</span><h1>ASHEN <em>VEIL</em></h1><span class="menu-subtitle">THE VERDANT VERGE</span></div>
           <div class="menu-divider"><span></span><i>✦</i><span></span></div>
           <p class="menu-copy">The old paths have withered. Beyond the veil, something still remembers your name.</p>
+          <section class="roster-picker" aria-label="Choose a character">
+            <div class="roster-heading"><span class="eyebrow">CHOOSE YOUR VESSEL</span><small id="roster-hint">SELECT A VESSEL FOR YOUR NEXT EXPEDITION</small></div>
+            <div class="character-select-grid">
+              <button class="character-card" data-character-select="ashen-vanguard" type="button" aria-pressed="false">
+                <span class="character-portrait"><img src="/assets/characters/ashen-vanguard.webp" alt="Ashen Vanguard"/><i>01</i></span>
+                <strong>ASHEN VANGUARD</strong><small>FRONTLINE · BALANCED</small>
+              </button>
+              <button class="character-card" data-character-select="veilstrider" type="button" aria-pressed="false">
+                <span class="character-portrait"><img src="/assets/characters/veilstrider.webp" alt="Veilstrider"/><i>02</i></span>
+                <strong>VEILSTRIDER</strong><small>ASSASSIN · MOBILITY</small>
+              </button>
+              <button class="character-card" data-character-select="thornweaver" type="button" aria-pressed="false">
+                <span class="character-portrait"><img src="/assets/characters/thornweaver.webp" alt="Thornweaver"/><i>03</i></span>
+                <strong>THORNWEAVER</strong><small>RANGED · CONTROL</small>
+              </button>
+              <button class="character-card" data-character-select="hollow-heir" type="button" aria-pressed="false">
+                <span class="character-portrait"><img src="/assets/characters/hollow-heir.webp" alt="The Hollow Heir"/><i>04</i></span>
+                <strong>HOLLOW HEIR</strong><small>HYBRID · COMPLEX</small>
+              </button>
+            </div>
+            <div id="selected-character-detail" class="selected-character-detail" aria-live="polite"></div>
+          </section>
           <div class="menu-actions">
             <button id="continue-button" class="menu-button primary-menu-button hidden" type="button">CONTINUE EXPEDITION <small>RESUME FROM THE LAST SAFE MOMENT</small></button>
             <button id="new-run-button" class="menu-button" type="button">BEGIN A NEW EXPEDITION <small>ENTER THE VERDANT VERGE</small></button>
@@ -74,7 +97,7 @@
             <label class="menu-link import-label" for="import-save-input">IMPORT LOCAL SAVE</label>
             <input id="import-save-input" class="visually-hidden" type="file" accept="application/json,.json" />
           </div>
-          <span class="menu-version">FIELD RECORD 03 · ACTION COMBAT</span>
+          <span class="menu-version">FIELD RECORD 04 · THE FOUR VESSELS</span>
         </div>
       </section>
 
@@ -88,7 +111,8 @@
 
       <section id="inventory-overlay" class="screen-overlay modal-layer hidden" aria-label="Inventory and equipment">
         <div class="lore-panel inventory-panel">
-          <header class="modal-heading"><div><span class="eyebrow">FIELD KIT / CHARACTER</span><h2>Inventory</h2><p id="inventory-summary">12 slots available</p></div><button class="close-button" data-close="inventory-overlay" type="button" aria-label="Close inventory">×</button></header>
+          <header class="modal-heading"><div><span class="eyebrow">FIELD KIT / VESSEL</span><h2>Inventory & Character</h2><p id="inventory-summary">12 slots available</p></div><button class="close-button" data-close="inventory-overlay" type="button" aria-label="Close inventory">×</button></header>
+          <div id="character-overview" class="character-overview"></div>
           <div class="inventory-layout">
             <section class="equipment-section"><div class="section-label">EQUIPPED RELICS</div><div id="equipment-grid" class="equipment-grid"></div><div id="stat-summary" class="stat-summary"></div></section>
             <section class="pack-section"><div class="section-label">CARRIED ITEMS <span id="pack-count">00 / 12</span></div><div id="inventory-grid" class="inventory-grid"></div></section>

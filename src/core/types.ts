@@ -1,6 +1,7 @@
 export interface Vector2 { x: number; y: number }
 export type TileType = 'wall' | 'floor' | 'moss' | 'water' | 'stone';
 export interface WorldMap { readonly width: number; readonly height: number; readonly tileSize: number; readonly tiles: readonly TileType[] }
+export type CharacterId = 'ashen-vanguard' | 'veilstrider' | 'thornweaver' | 'hollow-heir';
 export type StatusId = 'poison' | 'bleed' | 'corrosion' | 'burn' | 'stun';
 export type StatusResistances = Readonly<Record<StatusId, number>>;
 export interface StatusInstance { readonly id: StatusId; readonly stacks: number; readonly duration: number; readonly sourceId?: string }
@@ -10,6 +11,8 @@ export interface Combatant {
 }
 export interface Player extends Combatant {
   readonly position: Vector2; readonly radius: number; readonly speed: number; readonly level: number; readonly guarding: boolean;
+  /** Optional at the type boundary so older Phase 0–3 saves can be migrated safely. */
+  readonly characterId?: CharacterId; readonly resonance?: number; readonly specialUsedThisRoom?: boolean;
 }
 export type EnemyTier = 'normal' | 'elite' | 'boss';
 export type EnemyActionPhase = 'chase' | 'telegraph' | 'recover';
@@ -39,7 +42,7 @@ export interface ItemInstance {
 export type EquipmentState = Readonly<Record<EquipmentSlot, ItemInstance | null>>;
 export interface PlayerSnapshot {
   readonly hp: number; readonly maxHp: number; readonly armor: number; readonly attack: number;
-  readonly critChance: number; readonly critMultiplier: number; readonly level: number;
+  readonly critChance: number; readonly critMultiplier: number; readonly level: number; readonly characterId?: CharacterId;
 }
 export interface BiomeCheckpoint {
   readonly biomeIndex: number; readonly playerSnapshot: PlayerSnapshot; readonly equipment: EquipmentState; readonly seed: number;

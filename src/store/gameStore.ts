@@ -1,8 +1,8 @@
 import type {
   BiomeCheckpoint, CombatState, Enemy, EquipmentSlot, EquipmentState, GameState, ItemInstance, Player, PlayerActionId,
-  PlayerSnapshot, RoomNode, RunState, StatId, StatusId,
+  RoomNode, RunState, StatId, StatusId, CharacterId,
 } from '../core/types';
-import { EMPTY_RESISTANCES } from '../data/statuses';
+import { DEFAULT_CHARACTER_ID, createCharacterPlayer, getCharacterDefinition, isCharacterId } from '../data/characters';
 import { ENEMY_DEFINITIONS } from '../data/enemies';
 import { AFFIXES, BASE_ITEMS, CURSES, getEquipmentSlotForItem } from '../data/items';
 import { resolvePlayerAction } from '../engine/combat/combatSystem';
@@ -20,7 +20,6 @@ export type EventChoice = 'blood-price' | 'moss-blessing' | 'ancient-cache';
 const EMPTY_EQUIPMENT: EquipmentState = {
   weapon: null, armor: null, helm: null, gloves: null, boots: null, ring1: null, ring2: null, amulet: null,
 };
-const BASE_PLAYER: PlayerSnapshot = { hp: 100, maxHp: 100, armor: 2, attack: 13, critChance: 0.08, critMultiplier: 1.6, level: 1 };
 
 function buildEnemy(definitionId: string, id: string, x: number, y: number): Enemy {
   const definition = ENEMY_DEFINITIONS[definitionId];
@@ -68,23 +67,25 @@ function itemMods(item: ItemInstance): Partial<Record<StatId, number>> {
   return totals;
 }
 
-function calculateEquipmentStats(equipment: EquipmentState): Pick<Player, 'maxHp' | 'armor' | 'attack' | 'critChance' | 'critMultiplier'> {
+function calculateEquipmentStats(equipment: EquipmentState, characterId: CharacterId = DEFAULT_CHARACTER_ID): Pick<Player, 'maxHp' | 'armor' | 'attack' | 'critChance' | 'critMultiplier'> {
   const totals: Partial<Record<StatId, number>> = {};
+  const base = getCharacterDefinition(characterId).baseStats;
   for (const item of allEquipmentItems(equipment)) {
     const mods = itemMods(item);
     for (const stat of Object.keys(mods) as StatId[]) totals[stat] = (totals[stat] ?? 0) + (mods[stat] ?? 0);
   }
   return {
-    maxHp: Math.max(1, BASE_PLAYER.maxHp + (totals.maxHp ?? 0)),
-    armor: Math.max(0, BASE_PLAYER.armor + (totals.armor ?? 0)),
-    attack: Math.max(1, BASE_PLAYER.attack + (totals.attack ?? 0)),
-    critChance: Math.max(0, Math.min(0.75, BASE_PLAYER.critChance + (totals.critChance ?? 0))),
-    critMultiplier: Math.max(1, BASE_PLAYER.critMultiplier + (totals.critMultiplier ?? 0)),
+    maxHp: Math.max(1, base.maxHp + (totals.maxHp ?? 0)),
+    armor: Math.max(0, base.armor + (totals.armor ?? 0)),
+    attack: Math.max(1, base.attack + (totals.attack ?? 0)),
+    critChance: Math.max(0, Math.min(0.75, base.critChance + (totals.critChance ?? 0))),
+    critMultiplier: Math.max(1, base.critMultiplier + (totals.critMultiplier ?? 0)),
   };
 }
 
 function withEquipmentStats(player: Player, equipment: EquipmentState, preserveRatio = true): Player {
-  const nextStats = calculateEquipmentStats(equipment);
+  const characterId = isCharacterId(player.characterId) ? player.characterId : DEFAULT_CHARACTER_ID;
+  const nextStats = calculateEquipmentStats(equipment, characterId);
   const oldRatio = player.maxHp > 0 ? player.hp / player.maxHp : 1;
   const maxHp = nextStats.maxHp;
   return {
@@ -96,7 +97,7 @@ function withEquipmentStats(player: Player, equipment: EquipmentState, preserveR
 function makeCheckpoint(seed: number, player: Player, equipment: EquipmentState): BiomeCheckpoint {
   return {
     biomeIndex: 1,
-    playerSnapshot: { hp: player.hp, maxHp: player.maxHp, armor: player.armor, attack: player.attack, critChance: player.critChance, critMultiplier: player.critMultiplier, level: player.level },
+    playerSnapshot: { hp: player.hp, maxHp: player.maxHp, armor: player.armor, attack: player.attack, critChance: player.critChance, critMultiplier: player.critMultiplier, level: player.level, characterId: isCharacterId(player.characterId) ? player.characterId : DEFAULT_CHARACTER_ID },
     equipment: structuredClone(equipment),
     seed,
   };
@@ -112,9 +113,40 @@ export class GameStore {
   restore(state: GameState): void {
     const validation = validateRoomGraph(state.run.rooms);
     if (!validation.valid) throw new Error(`Saved room graph is invalid: ${validation.errors.join(' ')}`);
-    this.commit(state);
+    const characterId = isCharacterId(state.player.characterId) ? state.player.characterId : DEFAULT_CHARACTER_ID;
+    const character = getCharacterDefinition(characterId);
+    const normalizedPlayer: Player = {
+      ...state.player,
+      id: characterId,
+      characterId,
+      name: character.name,
+      speed: character.baseStats.speed,
+      resonance: Number.isFinite(state.player.resonance) ? Math.max(0, Math.min(100, state.player.resonance ?? 0)) : 0,
+      specialUsedThisRoom: state.player.specialUsedThisRoom === true,
+    };
+    const playerWithEquipment = withEquipmentStats(normalizedPlayer, state.run.equipment, true);
+    const player = state.player.hp <= 0 ? { ...playerWithEquipment, hp: 0 } : playerWithEquipment;
+    const oldSnapshot = state.run.checkpoint.playerSnapshot;
+    const checkpointCharacterId = isCharacterId(oldSnapshot.characterId) ? oldSnapshot.characterId : characterId;
+    const checkpointBase = {
+      ...createCharacterPlayer(checkpointCharacterId, { x: 0, y: 0 }, oldSnapshot.level),
+      hp: oldSnapshot.hp,
+      maxHp: oldSnapshot.maxHp,
+    };
+    const checkpointPlayer = withEquipmentStats(checkpointBase, state.run.checkpoint.equipment, true);
+    const snapshot = {
+      hp: checkpointPlayer.hp,
+      maxHp: checkpointPlayer.maxHp,
+      armor: checkpointPlayer.armor,
+      attack: checkpointPlayer.attack,
+      critChance: checkpointPlayer.critChance,
+      critMultiplier: checkpointPlayer.critMultiplier,
+      level: oldSnapshot.level,
+      characterId: checkpointCharacterId,
+    };
+    this.commit({ ...state, player, run: { ...state.run, checkpoint: { ...state.run.checkpoint, playerSnapshot: snapshot } } });
   }
-  newRun(seed = createRandomSeed()): void { this.commit(createInitialState(seed)); }
+  newRun(seed = createRandomSeed(), characterId: CharacterId = DEFAULT_CHARACTER_ID): void { this.commit(createInitialState(seed, characterId)); }
   setPaused(paused: boolean): void { this.commit({ ...this.state, paused }); }
   setPlayer(player: Player, notify = true): void {
     const next = { ...this.state, player };
@@ -158,7 +190,10 @@ export class GameStore {
     if (!enemy || this.state.paused || this.state.player.hp <= 0) return;
     const rng = new SeededRng(this.state.rngState);
     const damageResult = calculateDamage(enemy, this.state.player, rng, multiplier);
-    const guardedDamage = this.state.player.guarding ? Math.max(1, Math.ceil(damageResult.damage * 0.45)) : damageResult.damage;
+    const characterId = isCharacterId(this.state.player.characterId) ? this.state.player.characterId : DEFAULT_CHARACTER_ID;
+    const passiveDamage = characterId === 'ashen-vanguard' ? 0.88 : 1;
+    const passiveAdjusted = Math.max(1, Math.ceil(damageResult.damage * passiveDamage));
+    const guardedDamage = this.state.player.guarding ? Math.max(1, Math.ceil(passiveAdjusted * 0.45)) : passiveAdjusted;
     let player: Player = { ...damageResult.target, hp: Math.max(0, this.state.player.hp - guardedDamage), guarding: this.state.player.guarding };
     if (status) player = applyStatus(player, status.id, status.stacks, status.duration, enemy.id);
     const currentCombat = this.state.combat ?? { enemyId, turn: 0, log: [], result: null as 'victory' | 'defeat' | null };
@@ -268,9 +303,8 @@ export class GameStore {
     const equipment = structuredClone(checkpoint.equipment);
     const p = checkpoint.playerSnapshot;
     const player: Player = {
-      id: 'wanderer', name: 'The Wanderer', hp: p.maxHp, maxHp: p.maxHp, armor: p.armor, attack: p.attack,
-      critChance: p.critChance, critMultiplier: p.critMultiplier, resistances: EMPTY_RESISTANCES, statuses: [],
-      position: { x: map.width * map.tileSize * 0.5, y: map.height * map.tileSize * 0.5 }, radius: 10, speed: 172, level: p.level, guarding: false,
+      ...createCharacterPlayer(isCharacterId(p.characterId) ? p.characterId : (isCharacterId(this.state.player.characterId) ? this.state.player.characterId : DEFAULT_CHARACTER_ID), { x: map.width * map.tileSize * 0.5, y: map.height * map.tileSize * 0.5 }, p.level),
+      hp: p.maxHp, maxHp: p.maxHp, armor: p.armor, attack: p.attack, critChance: p.critChance, critMultiplier: p.critMultiplier,
     };
     const run: RunState = {
       ...this.state.run, runId: `run-${seed.toString(16)}`, status: 'active', rooms, currentRoomId: 'start', inventory: [], equipment,
@@ -294,7 +328,7 @@ export class GameStore {
     const rooms = this.state.run.rooms.map((room) => room.id === target.id ? { ...room, visited: true } : room);
     const run: RunState = { ...this.state.run, rooms, currentRoomId: target.id, pendingLoot: [], lastMessage: `Entered ${target.type.toUpperCase()} room.` };
     const enemies = createRoomEnemies(target, map.width, map.height, map.tileSize);
-    const player = { ...this.state.player, position: { x: map.width * map.tileSize * 0.5, y: map.height * map.tileSize * 0.5 }, guarding: false };
+    const player = { ...this.state.player, position: { x: map.width * map.tileSize * 0.5, y: map.height * map.tileSize * 0.5 }, guarding: false, specialUsedThisRoom: false };
     let next: GameState = { ...this.state, map, player, enemies, combat: null, run, seed: target.seed, rngState: target.seed };
 
     if (target.type === 'treasure') {
@@ -409,7 +443,7 @@ export class GameStore {
   private commit(next: GameState): void { this.state = next; for (const listener of this.listeners) listener(this.state); }
 }
 
-export function createInitialState(seed: number): GameState {
+export function createInitialState(seed: number, characterId: CharacterId = DEFAULT_CHARACTER_ID): GameState {
   const rooms = generateRoomGraph(seed);
   const validation = validateRoomGraph(rooms);
   if (!validation.valid) throw new Error(`Generated map failed validation: ${validation.errors.join(' ')}`);
@@ -419,10 +453,7 @@ export function createInitialState(seed: number): GameState {
   const position = { x: map.width * map.tileSize * 0.5, y: map.height * map.tileSize * 0.5 };
   const starter: ItemInstance = { uid: 'starter-ironwood-blade', baseId: 'ironwoodBlade', rarity: 'common', itemLevel: 1, affixIds: [] };
   const equipment: EquipmentState = { ...EMPTY_EQUIPMENT, weapon: starter };
-  const playerBase: Player = {
-    id: 'wanderer', name: 'The Wanderer', hp: 100, maxHp: 100, armor: 2, attack: 13, critChance: 0.08, critMultiplier: 1.6,
-    resistances: EMPTY_RESISTANCES, statuses: [], position, radius: 10, speed: 172, level: 1, guarding: false,
-  };
+  const playerBase: Player = createCharacterPlayer(isCharacterId(characterId) ? characterId : DEFAULT_CHARACTER_ID, position);
   const player = withEquipmentStats(playerBase, equipment, false);
   const checkpoint = makeCheckpoint(seed, player, equipment);
   const run: RunState = {
@@ -455,6 +486,7 @@ export function isValidRunState(value: unknown): value is GameState {
   const player = state.player;
   if (![player.hp, player.maxHp, player.armor, player.attack, player.critChance, player.critMultiplier, player.level, player.position?.x, player.position?.y].every(isFiniteNumber)) return false;
   if (player.maxHp <= 0 || player.hp < 0 || player.hp > player.maxHp || player.critChance < 0 || player.critChance > 1) return false;
+  if ((player.characterId !== undefined && !isCharacterId(player.characterId)) || (player.resonance !== undefined && (!isFiniteNumber(player.resonance) || player.resonance < 0 || player.resonance > 100)) || (player.specialUsedThisRoom !== undefined && typeof player.specialUsedThisRoom !== 'boolean')) return false;
   if (!isFiniteNumber(state.map.width) || !isFiniteNumber(state.map.height) || !isFiniteNumber(state.map.tileSize) || !Array.isArray(state.map.tiles)) return false;
   if (state.map.width <= 0 || state.map.height <= 0 || state.map.tileSize <= 0 || state.map.tiles.length !== state.map.width * state.map.height) return false;
   if (!state.map.tiles.every((tile) => ['wall', 'floor', 'moss', 'water', 'stone'].includes(tile))) return false;
@@ -481,7 +513,7 @@ export function isValidRunState(value: unknown): value is GameState {
   if (!validEquipment(run.equipment)) return false;
   if (!run.checkpoint || !isFiniteNumber(run.checkpoint.seed) || !run.checkpoint.playerSnapshot || !validEquipment(run.checkpoint.equipment)) return false;
   const snapshot = run.checkpoint.playerSnapshot;
-  if (![snapshot.hp, snapshot.maxHp, snapshot.armor, snapshot.attack, snapshot.critChance, snapshot.critMultiplier, snapshot.level].every(isFiniteNumber) || snapshot.maxHp <= 0 || snapshot.hp < 0 || snapshot.hp > snapshot.maxHp) return false;
+  if (![snapshot.hp, snapshot.maxHp, snapshot.armor, snapshot.attack, snapshot.critChance, snapshot.critMultiplier, snapshot.level].every(isFiniteNumber) || snapshot.maxHp <= 0 || snapshot.hp < 0 || snapshot.hp > snapshot.maxHp || (snapshot.characterId !== undefined && !isCharacterId(snapshot.characterId))) return false;
   if (!run.rooms.some((room) => room.id === run.currentRoomId)) return false;
   for (const enemy of state.enemies) {
     if (!enemy || typeof enemy.id !== 'string' || !ENEMY_DEFINITIONS[enemy.definitionId] || !isFiniteNumber(enemy.hp) || !isFiniteNumber(enemy.maxHp) || enemy.maxHp <= 0 || enemy.hp < 0 || enemy.hp > enemy.maxHp || !isFiniteNumber(enemy.position?.x) || !isFiniteNumber(enemy.position?.y) || !Array.isArray(enemy.statuses)) return false;
