@@ -1,24 +1,13 @@
-# Ashen Veil Development Roadmap
+# Ashen Veil Roadmap
 
 ## Completed
 
-- [x] Phase 0 — Foundation & Prototype
-- [x] Phase 1 — Core Game Systems
+- [x] Phase 0 — Technical prototype: Vite, TypeScript, seeded room, player movement and Canvas renderer.
+- [x] Phase 1 — Core loop: combat, enemy AI, damage, statuses, poison spread, Settings and configurable HUD.
+- [x] Phase 2 — Biome I vertical slice: eight-node route graph, room types, item generation, equipment/inventory, loot rewards, elite, boss, checkpoint reset, autosave/continue and JSON backup.
 
 ## Next
 
-### Phase 2 — Biome 1 Vertical Slice
-- [ ] Room graph generation and connected room navigation
-- [ ] Combat, treasure, rest, event and boss room types
-- [ ] First biome data and environmental identity
-- [ ] Item bases, rarity rolls and affixes
-- [ ] Inventory and equipment UI
-- [ ] Consumables and loot drops
-- [ ] First biome boss encounter
-- [ ] IndexedDB run save and load
-- [ ] A complete start-to-boss gameplay loop
-
-### Later phases
-- Phase 3 — Meta progression and Biomes 2–3
-- Phase 4 — Full content across six biomes
-- Phase 5 — Polish, performance, accessibility and release
+- [ ] Phase 3 — Meta progression and Biomes II–III: MetaSave, secure item/stash, meta currency/upgrades, new statuses, more enemy families and bosses, multi-biome checkpoint flow.
+- [ ] Phase 4 — Full content: Biomes IV–VI, item and affix expansion, more class frameworks, events and encounters.
+- [ ] Phase 5 — Polish and release: audio, animation/effects, accessibility options, balance simulations, performance and deployment.

@@ -1,23 +1,29 @@
-import type { GameState, PlayerActionId } from './core/types';
+import type { EquipmentSlot, GameState, ItemInstance, PlayerActionId, RoomNode, StatId, StatMod } from './core/types';
 import { createRandomSeed } from './core/rng';
 import { movePlayer } from './engine/playerMovement';
 import { InputManager } from './input/InputManager';
 import { Camera } from './render/Camera';
 import { CanvasRenderer } from './render/CanvasRenderer';
-import { GameStore } from './store/gameStore';
+import { GameStore, type EventChoice } from './store/gameStore';
+import { SaveManager } from './save/saveManager';
+import { getAvailableRooms, roomLabel } from './engine/rooms/roomGraph';
+import { AFFIXES, BASE_ITEMS, CURSES } from './data/items';
 
-type HudKey = 'health' | 'character' | 'fps' | 'position';
+ type HudKey = 'health' | 'character' | 'fps' | 'position';
 type HudPreferences = Record<HudKey, boolean>;
-
 const HUD_STORAGE_KEY = 'ashen-veil.hud.v1';
 const DEFAULT_HUD: HudPreferences = { health: false, character: false, fps: false, position: false };
+const SLOT_LABELS: Record<EquipmentSlot, string> = {
+  weapon: 'Weapon', armor: 'Armor', helm: 'Head', gloves: 'Hands', boots: 'Feet', ring1: 'Ring I', ring2: 'Ring II', amulet: 'Amulet',
+};
+const ROOM_SYMBOLS: Record<string, string> = { start: '⌂', combat: '⚔', treasure: '◇', event: '✧', rest: '♨', elite: '♜', boss: '☠' };
+const ROOM_ICON_PATHS: Partial<Record<RoomNode['type'], string>> = { combat: '/assets/ui/icons/sword.png', treasure: '/assets/ui/icons/chest.png', event: '/assets/ui/icons/potion.png', rest: '/assets/ui/icons/campfire.png', elite: '/assets/ui/icons/shield.png', boss: '/assets/ui/icons/skull.png' };
 
 function getElement<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
   if (!element) throw new Error(`Missing required element: #${id}`);
   return element as T;
 }
-
 function loadHudPreferences(): HudPreferences {
   try {
     const raw = localStorage.getItem(HUD_STORAGE_KEY);
@@ -25,77 +31,106 @@ function loadHudPreferences(): HudPreferences {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null) return { ...DEFAULT_HUD };
     const value = parsed as Partial<HudPreferences>;
-    return {
-      health: value.health === true,
-      character: value.character === true,
-      fps: value.fps === true,
-      position: value.position === true,
-    };
-  } catch {
-    return { ...DEFAULT_HUD };
-  }
+    return { health: value.health === true, character: value.character === true, fps: value.fps === true, position: value.position === true };
+  } catch { return { ...DEFAULT_HUD }; }
+}
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ?? character);
 }
 
 export class GameApp {
-  private readonly store: GameStore;
+  private readonly store = new GameStore(createRandomSeed());
   private readonly renderer: CanvasRenderer;
   private readonly camera = new Camera();
   private readonly input: InputManager;
   private readonly canvas: HTMLCanvasElement;
-  private readonly settingsPanel: HTMLElement;
-  private readonly gameHud: HTMLElement;
-  private readonly healthHud: HTMLElement;
-  private readonly characterHud: HTMLElement;
-  private readonly fpsHud: HTMLElement;
-  private readonly positionHud: HTMLElement;
-  private readonly interactionPrompt: HTMLElement;
-  private readonly combatOverlay: HTMLElement;
-  private readonly combatActions: HTMLElement;
-  private readonly combatResult: HTMLElement;
-  private readonly settingsButton: HTMLButtonElement;
-  private readonly fullscreenButton: HTMLButtonElement;
-  private readonly hudPreferences: HudPreferences;
+  private readonly settingsPanel = getElement<HTMLElement>('settings-panel');
+  private readonly gameHud = getElement<HTMLElement>('game-hud');
+  private readonly healthHud = getElement<HTMLElement>('hud-health');
+  private readonly characterHud = getElement<HTMLElement>('hud-character');
+  private readonly fpsHud = getElement<HTMLElement>('hud-fps');
+  private readonly positionHud = getElement<HTMLElement>('hud-position');
+  private readonly interactionPrompt = getElement<HTMLElement>('interaction-prompt');
+  private readonly combatOverlay = getElement<HTMLElement>('combat-overlay');
+  private readonly combatActions = getElement<HTMLElement>('combat-actions');
+  private readonly combatResult = getElement<HTMLElement>('combat-result');
+  private readonly settingsButton = getElement<HTMLButtonElement>('settings-button');
+  private readonly fullscreenButton = getElement<HTMLButtonElement>('fullscreen-button');
+  private readonly hudPreferences = loadHudPreferences();
+  private readonly saveManager = new SaveManager();
+  private unsubscribe: (() => void) | null = null;
   private animationFrame = 0;
   private previousTimestamp = 0;
   private fpsWindowStart = 0;
   private fpsWindowFrames = 0;
   private currentFps = 0;
   private settingsOpen = false;
+  private mapOpen = false;
+  private inventoryOpen = false;
+  private rewardOpen = false;
+  private choiceOpen = false;
+  private mapDismissedForRoom: string | null = null;
+  private choiceDismissedForRoom: string | null = null;
+  private menuOpen = true;
+  private playing = false;
+  private canContinue = false;
+  private canPersist = false;
+  private persistenceReady = false;
+  private saveQueue: Promise<void> = Promise.resolve();
   private lastCombatSignature = '';
   private lastPromptText = '';
-  private unsubscribe: (() => void) | null = null;
+  private lastToast = '';
+  private lastRunMessage = '';
+  private toastTimer = 0;
   private destroyed = false;
 
   constructor() {
-    this.store = new GameStore(createRandomSeed());
     this.canvas = getElement<HTMLCanvasElement>('game-canvas');
     this.renderer = new CanvasRenderer(this.canvas);
-    this.settingsPanel = getElement('settings-panel');
-    this.gameHud = getElement('game-hud');
-    this.healthHud = getElement('hud-health');
-    this.characterHud = getElement('hud-character');
-    this.fpsHud = getElement('hud-fps');
-    this.positionHud = getElement('hud-position');
-    this.interactionPrompt = getElement('interaction-prompt');
-    this.combatOverlay = getElement('combat-overlay');
-    this.combatActions = getElement('combat-actions');
-    this.combatResult = getElement('combat-result');
-    this.settingsButton = getElement<HTMLButtonElement>('settings-button');
-    this.fullscreenButton = getElement<HTMLButtonElement>('fullscreen-button');
-    this.hudPreferences = loadHudPreferences();
-
     this.input = new InputManager(
       () => this.toggleSettings(),
       () => this.resetPlayerPosition(),
-      () => this.interactWithNearestEnemy(),
+      () => this.interactWithRoom(),
       (action) => this.store.performCombatAction(action),
     );
+    this.bindEvents();
+    this.applyHudVisibility();
+    this.updateFullscreenButton();
+    getElement<HTMLButtonElement>('new-run-button').disabled = true;
+    getElement<HTMLButtonElement>('continue-button').disabled = true;
+    this.updateInterface(this.store.getState());
+    this.initializePersistence();
+    this.animationFrame = requestAnimationFrame(this.frame);
+  }
 
+  destroy(): void {
+    this.destroyed = true;
+    cancelAnimationFrame(this.animationFrame);
+    window.clearTimeout(this.toastTimer);
+    this.unsubscribe?.();
+    this.input.destroy();
+    this.renderer.destroy();
+    document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+    window.removeEventListener('keydown', this.onPanelHotkeys);
+  }
+
+  private bindEvents(): void {
     this.settingsButton.addEventListener('click', () => this.openSettings(true));
     getElement<HTMLButtonElement>('settings-close').addEventListener('click', () => this.closeSettings());
-    this.fullscreenButton.addEventListener('click', () => this.toggleFullscreen());
+    this.fullscreenButton.addEventListener('click', () => { void this.toggleFullscreen(); });
+    getElement<HTMLButtonElement>('map-button').addEventListener('click', () => this.toggleMap());
+    getElement<HTMLButtonElement>('inventory-button').addEventListener('click', () => this.toggleInventory());
+    getElement<HTMLButtonElement>('new-run-button').addEventListener('click', () => this.startNewRun());
+    getElement<HTMLButtonElement>('continue-button').addEventListener('click', () => this.continueRun());
+    getElement<HTMLButtonElement>('menu-export-button').addEventListener('click', () => { void this.exportSave(); });
+    getElement<HTMLButtonElement>('settings-export-button').addEventListener('click', () => { void this.exportSave(); });
+    getElement<HTMLInputElement>('import-save-input').addEventListener('change', (event) => { void this.importSave(event); });
+    getElement<HTMLInputElement>('settings-import-input').addEventListener('change', (event) => { void this.importSave(event); });
+    getElement<HTMLButtonElement>('victory-menu-button').addEventListener('click', () => this.returnToMenu());
     getElement<HTMLButtonElement>('combat-continue').addEventListener('click', () => this.store.closeVictory());
+    getElement<HTMLButtonElement>('leave-loot-button').addEventListener('click', () => this.closeModal('reward-overlay'));
     getElement<HTMLButtonElement>('combat-retry').addEventListener('click', () => this.store.retryAfterDefeat());
+    getElement<HTMLButtonElement>('combat-continue').addEventListener('keydown', (event) => { if (event.key === 'Enter') this.store.closeVictory(); });
 
     document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach((button) => {
       button.addEventListener('click', () => {
@@ -103,28 +138,191 @@ export class GameApp {
         if (action) this.store.performCombatAction(action);
       });
     });
-
     document.querySelectorAll<HTMLInputElement>('[data-hud-setting]').forEach((input) => {
       const key = input.dataset.hudSetting as HudKey | undefined;
       if (!key) return;
       input.checked = this.hudPreferences[key];
       input.addEventListener('change', () => this.setHudPreference(key, input.checked));
     });
-
+    document.querySelectorAll<HTMLButtonElement>('[data-close]').forEach((button) => {
+      button.addEventListener('click', () => this.closeModal(button.dataset.close ?? ''));
+    });
     document.addEventListener('fullscreenchange', this.onFullscreenChange);
-    this.unsubscribe = this.store.subscribe((state) => this.updateInterface(state));
-    this.updateInterface(this.store.getState());
-    this.updateFullscreenButton();
-    this.animationFrame = requestAnimationFrame(this.frame);
+    window.addEventListener('keydown', this.onPanelHotkeys);
   }
 
-  destroy(): void {
-    this.destroyed = true;
-    cancelAnimationFrame(this.animationFrame);
-    this.unsubscribe?.();
-    this.input.destroy();
-    this.renderer.destroy();
-    document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+  private async initializePersistence(): Promise<void> {
+    const saved = await this.saveManager.load();
+    if (saved) {
+      try {
+        this.store.restore({ ...saved, paused: true });
+        this.canContinue = saved.run.status === 'active';
+      } catch (error) {
+        this.showToast(`Saved expedition could not be loaded: ${error instanceof Error ? error.message : 'Invalid save.'}`);
+      }
+    }
+    getElement<HTMLButtonElement>('continue-button').classList.toggle('hidden', !this.canContinue);
+    getElement<HTMLButtonElement>('menu-export-button').classList.toggle('hidden', !this.canContinue);
+    this.persistenceReady = true;
+    getElement<HTMLButtonElement>('new-run-button').disabled = false;
+    getElement<HTMLButtonElement>('continue-button').disabled = !this.canContinue;
+    this.canPersist = true;
+    this.unsubscribe = this.store.subscribe((state) => {
+      this.updateInterface(state);
+      if (this.canPersist && this.playing) this.queueSave(state);
+    });
+    this.syncPaused();
+  }
+
+  private queueSave(state: Readonly<GameState>): void {
+    const snapshot = structuredClone(state as GameState);
+    this.saveQueue = this.saveQueue.then(() => this.saveManager.save(snapshot)).catch((error: unknown) => {
+      this.showToast(error instanceof Error ? error.message : 'Could not save expedition.');
+    });
+  }
+
+  private startNewRun(): void {
+    if (!this.persistenceReady) return;
+    if (this.canContinue && !window.confirm('Start a new expedition? Your current local run will be replaced.')) return;
+    this.closeAllPanels();
+    this.menuOpen = false;
+    this.playing = true;
+    this.store.newRun(createRandomSeed());
+    this.canContinue = true;
+    getElement<HTMLElement>('main-menu').classList.add('hidden');
+    this.showToast('A new path opens beneath the roots.');
+    this.syncPaused();
+  }
+
+  private continueRun(): void {
+    if (!this.persistenceReady || !this.canContinue) return;
+    this.menuOpen = false;
+    this.playing = true;
+    getElement<HTMLElement>('main-menu').classList.add('hidden');
+    this.closeAllPanels();
+    this.syncPaused();
+    const state = this.store.getState();
+    this.showToast(state.run.lastMessage || 'Expedition restored.');
+  }
+
+  private returnToMenu(): void {
+    this.closeAllPanels();
+    getElement<HTMLElement>('victory-overlay').classList.add('hidden');
+    this.playing = false;
+    this.menuOpen = true;
+    getElement<HTMLElement>('main-menu').classList.remove('hidden');
+    getElement<HTMLButtonElement>('continue-button').classList.add('hidden');
+    getElement<HTMLButtonElement>('menu-export-button').classList.add('hidden');
+    this.canContinue = false;
+    void this.saveManager.clear();
+    this.syncPaused();
+  }
+
+  private async exportSave(): Promise<void> {
+    try {
+      const blob = await this.saveManager.exportJson(this.store.getState());
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `ashen-veil-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      this.showToast('Local save exported. Keep this file as a backup.');
+    } catch { this.showToast('Could not export the local save.'); }
+  }
+
+  private async importSave(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const state = await this.saveManager.importJson(file);
+      this.store.restore({ ...state, paused: true });
+      this.closeAllPanels();
+      this.playing = true;
+      this.menuOpen = false;
+      getElement<HTMLElement>('main-menu').classList.add('hidden');
+      this.canContinue = state.run.status === 'active';
+      this.showToast('Save imported successfully.');
+      this.syncPaused();
+    } catch (error) {
+      this.showToast(error instanceof Error ? error.message : 'This save file could not be imported.');
+    } finally { input.value = ''; }
+  }
+
+  private onPanelHotkeys = (event: KeyboardEvent): void => {
+    const target = event.target;
+    if (target instanceof HTMLElement && target.closest('input, textarea, select, button')) return;
+    if (event.repeat) return;
+    const key = event.key.toLowerCase();
+    if (key === 'm' && this.playing && !this.settingsOpen) { event.preventDefault(); this.toggleMap(); }
+    if (key === 'i' && this.playing && !this.settingsOpen) { event.preventDefault(); this.toggleInventory(); }
+  };
+
+  private closeAllPanels(): void {
+    this.settingsOpen = false; this.mapOpen = false; this.inventoryOpen = false; this.rewardOpen = false; this.choiceOpen = false;
+    this.mapDismissedForRoom = null; this.choiceDismissedForRoom = null;
+    this.settingsPanel.classList.add('hidden');
+    getElement<HTMLElement>('map-overlay').classList.add('hidden');
+    getElement<HTMLElement>('inventory-overlay').classList.add('hidden');
+    getElement<HTMLElement>('reward-overlay').classList.add('hidden');
+    getElement<HTMLElement>('room-choice-overlay').classList.add('hidden');
+  }
+
+  private closeModal(id: string): void {
+    if (id === 'map-overlay') {
+      this.mapOpen = false;
+      this.mapDismissedForRoom = this.store.getState().run.currentRoomId;
+    }
+    else if (id === 'inventory-overlay') this.inventoryOpen = false;
+    else if (id === 'reward-overlay') this.rewardOpen = false;
+    else if (id === 'room-choice-overlay') {
+      this.choiceOpen = false;
+      this.choiceDismissedForRoom = this.store.getState().run.currentRoomId;
+    }
+    getElement<HTMLElement>(id).classList.add('hidden');
+    if (id === 'reward-overlay') this.store.abandonPendingLoot();
+    this.syncPaused();
+    if (id === 'map-overlay') this.canvas.focus({ preventScroll: true });
+  }
+
+  private toggleMap(): void { if (this.mapOpen) this.closeModal('map-overlay'); else this.openMap(); }
+  private openMap(): void {
+    if (!this.playing || this.settingsOpen || this.inventoryOpen || this.rewardOpen || this.choiceOpen || this.store.getState().combat) return;
+    this.mapOpen = true;
+    this.mapDismissedForRoom = null;
+    this.renderMap(this.store.getState());
+    getElement<HTMLElement>('map-overlay').classList.remove('hidden');
+    this.syncPaused();
+  }
+
+  private toggleInventory(): void { if (this.inventoryOpen) this.closeModal('inventory-overlay'); else this.openInventory(); }
+  private openInventory(): void {
+    if (!this.playing || this.settingsOpen || this.mapOpen || this.rewardOpen || this.choiceOpen || this.store.getState().combat) return;
+    this.inventoryOpen = true;
+    this.renderInventory(this.store.getState());
+    getElement<HTMLElement>('inventory-overlay').classList.remove('hidden');
+    this.syncPaused();
+  }
+
+  private openRewards(): void {
+    if (this.rewardOpen) return;
+    this.rewardOpen = true;
+    this.renderRewards(this.store.getState());
+    getElement<HTMLElement>('reward-overlay').classList.remove('hidden');
+    this.syncPaused();
+  }
+
+  private openChoice(): void {
+    if (this.choiceOpen) return;
+    const state = this.store.getState();
+    const room = state.run.rooms.find((candidate) => candidate.id === state.run.currentRoomId);
+    if (!room || room.cleared || !['rest', 'event'].includes(room.type)) return;
+    this.choiceOpen = true;
+    this.choiceDismissedForRoom = null;
+    this.renderRoomChoice(state, room);
+    getElement<HTMLElement>('room-choice-overlay').classList.remove('hidden');
+    this.syncPaused();
   }
 
   private openSettings(requestFullscreen: boolean): void {
@@ -134,10 +332,9 @@ export class GameApp {
     this.settingsPanel.classList.remove('hidden');
     this.settingsPanel.setAttribute('aria-hidden', 'false');
     this.settingsButton.setAttribute('aria-expanded', 'true');
-    this.store.setPaused(true);
+    this.syncPaused();
     if (requestFullscreen) void this.enterFullscreen();
   }
-
   private closeSettings(): void {
     if (!this.settingsOpen) return;
     this.settingsOpen = false;
@@ -145,59 +342,39 @@ export class GameApp {
     this.settingsPanel.classList.add('hidden');
     this.settingsPanel.setAttribute('aria-hidden', 'true');
     this.settingsButton.setAttribute('aria-expanded', 'false');
-    this.store.setPaused(false);
+    this.syncPaused();
     this.canvas.focus({ preventScroll: true });
   }
+  private toggleSettings(): void { if (this.settingsOpen) this.closeSettings(); else this.openSettings(false); }
 
-  private toggleSettings(): void {
-    if (this.settingsOpen) this.closeSettings();
-    else this.openSettings(false);
+  private syncPaused(): void {
+    const state = this.store.getState();
+    const shouldPause = this.menuOpen || this.settingsOpen || this.mapOpen || this.inventoryOpen || this.rewardOpen || this.choiceOpen || state.run.status === 'victory';
+    if (state.paused !== shouldPause) this.store.setPaused(shouldPause);
   }
 
   private async enterFullscreen(): Promise<void> {
     if (document.fullscreenElement) return;
-    try {
-      await document.documentElement.requestFullscreen?.();
-    } catch {
-      // Fullscreen is browser-controlled; the game still fills the entire viewport without it.
-    }
+    try { await document.documentElement.requestFullscreen?.(); } catch { /* The game still fills the viewport. */ }
   }
-
   private async toggleFullscreen(): Promise<void> {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await document.documentElement.requestFullscreen?.();
-    } catch {
-      // Keep the viewport layout usable if the browser declines the request.
-    }
+    try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen?.(); }
+    catch { /* Browser fullscreen is optional. */ }
     this.updateFullscreenButton();
   }
-
   private onFullscreenChange = (): void => this.updateFullscreenButton();
-
   private updateFullscreenButton(): void {
     const isFullscreen = Boolean(document.fullscreenElement);
     this.fullscreenButton.textContent = isFullscreen ? 'EXIT FULLSCREEN' : 'ENTER FULLSCREEN';
-    this.fullscreenButton.setAttribute('aria-label', this.fullscreenButton.textContent);
   }
 
   private setHudPreference(key: HudKey, value: boolean): void {
     this.hudPreferences[key] = value;
-    try {
-      localStorage.setItem(HUD_STORAGE_KEY, JSON.stringify(this.hudPreferences));
-    } catch {
-      // HUD preferences remain available for this session if storage is blocked.
-    }
+    try { localStorage.setItem(HUD_STORAGE_KEY, JSON.stringify(this.hudPreferences)); } catch { /* Session preference still applies. */ }
     this.applyHudVisibility();
   }
-
   private applyHudVisibility(): void {
-    const visibility: Record<HudKey, HTMLElement> = {
-      health: this.healthHud,
-      character: this.characterHud,
-      fps: this.fpsHud,
-      position: this.positionHud,
-    };
+    const visibility: Record<HudKey, HTMLElement> = { health: this.healthHud, character: this.characterHud, fps: this.fpsHud, position: this.positionHud };
     let anyVisible = false;
     for (const key of Object.keys(visibility) as HudKey[]) {
       visibility[key].classList.toggle('hidden', !this.hudPreferences[key]);
@@ -209,19 +386,18 @@ export class GameApp {
 
   private resetPlayerPosition(): void {
     const state = this.store.getState();
-    if (state.combat || this.settingsOpen) return;
+    if (state.combat || state.paused || !this.playing) return;
     this.input.clearMovement();
     this.store.resetPlayerPosition();
   }
 
-  private interactWithNearestEnemy(): void {
+  private interactWithRoom(): void {
     const state = this.store.getState();
-    if (state.combat || state.paused) return;
+    if (!this.playing || state.combat || state.paused) return;
     const nearby = this.findNearestEnemy(state, 90);
-    if (nearby) {
-      this.input.clearMovement();
-      this.store.startCombat(nearby.id);
-    }
+    if (nearby) { this.input.clearMovement(); this.store.startCombat(nearby.id); return; }
+    const room = state.run.rooms.find((candidate) => candidate.id === state.run.currentRoomId);
+    if (room && ['rest', 'event'].includes(room.type) && !room.cleared) { this.choiceDismissedForRoom = null; this.openChoice(); }
   }
 
   private findNearestEnemy(state: Readonly<GameState>, maxDistance: number): GameState['enemies'][number] | null {
@@ -230,16 +406,14 @@ export class GameApp {
     for (const enemy of state.enemies) {
       if (enemy.hp <= 0) continue;
       const distance = Math.hypot(enemy.position.x - state.player.position.x, enemy.position.y - state.player.position.y);
-      if (distance < nearestDistance) {
-        nearest = enemy;
-        nearestDistance = distance;
-      }
+      if (distance < nearestDistance) { nearest = enemy; nearestDistance = distance; }
     }
     return nearest;
   }
 
   private updateInterface(state: Readonly<GameState>): void {
     this.applyHudVisibility();
+    getElement<HTMLElement>('world-tools').classList.toggle('hidden', !this.playing);
     const healthRatio = Math.max(0, state.player.hp / state.player.maxHp);
     const healthBar = getElement<HTMLElement>('hud-health-fill');
     healthBar.style.width = `${healthRatio * 100}%`;
@@ -247,10 +421,37 @@ export class GameApp {
     getElement<HTMLElement>('hud-health-value').textContent = `${state.player.hp} / ${state.player.maxHp}`;
     getElement<HTMLElement>('hud-character-name').textContent = state.player.name.toUpperCase();
     getElement<HTMLElement>('hud-character-level').textContent = `LEVEL ${String(state.player.level).padStart(2, '0')}`;
-
     this.updatePosition(state);
     this.updateCombatInterface(state);
     this.updateInteractionPrompt(state);
+    if (this.playing && state.run.lastMessage && state.run.lastMessage !== this.lastRunMessage) {
+      this.lastRunMessage = state.run.lastMessage;
+      this.showToast(state.run.lastMessage);
+    }
+    if (this.mapOpen) this.renderMap(state);
+    if (this.inventoryOpen) this.renderInventory(state);
+    if (this.rewardOpen) this.renderRewards(state);
+    if (this.playing) this.updateAutomaticPanels(state);
+  }
+
+  private updateAutomaticPanels(state: Readonly<GameState>): void {
+    if (this.menuOpen || this.settingsOpen || this.mapOpen || this.inventoryOpen || this.choiceOpen || state.combat) return;
+    if (this.rewardOpen) {
+      if (state.run.pendingLoot.length === 0) {
+        this.closeModal('reward-overlay');
+        if (state.run.status === 'victory') this.showVictory(state);
+      }
+      return;
+    }
+    if (state.run.pendingLoot.length > 0) { this.openRewards(); return; }
+    if (state.run.status === 'victory') {
+      this.showVictory(state);
+      return;
+    }
+    const currentRoom = state.run.rooms.find((room) => room.id === state.run.currentRoomId);
+    if (!currentRoom) return;
+    if (!currentRoom.cleared && (currentRoom.type === 'rest' || currentRoom.type === 'event') && this.choiceDismissedForRoom !== currentRoom.id) { this.openChoice(); return; }
+    if (currentRoom.cleared && currentRoom.id !== 'start' && currentRoom.nextRoomIds.length > 0 && this.mapDismissedForRoom !== currentRoom.id) this.openMap();
   }
 
   private updatePosition(state: Readonly<GameState>): void {
@@ -262,58 +463,239 @@ export class GameApp {
   private updateCombatInterface(state: Readonly<GameState>): void {
     const combat = state.combat;
     this.combatOverlay.classList.toggle('hidden', !combat);
-    if (!combat) {
-      this.lastCombatSignature = '';
-      return;
-    }
-
+    if (!combat) { this.lastCombatSignature = ''; return; }
     const enemy = state.enemies.find((candidate) => candidate.id === combat.enemyId);
     if (!enemy) return;
     const signature = `${combat.turn}|${combat.result}|${combat.log.join('|')}|${enemy.hp}|${state.player.hp}|${enemy.statuses.map((status) => `${status.id}:${status.stacks}`).join(',')}`;
     if (signature === this.lastCombatSignature) return;
     this.lastCombatSignature = signature;
-
     getElement<HTMLElement>('combat-enemy-name').textContent = enemy.name.toUpperCase();
     getElement<HTMLElement>('combat-turn').textContent = `TURN ${String(combat.turn).padStart(2, '0')}`;
     getElement<HTMLElement>('combat-enemy-hp-fill').style.width = `${Math.max(0, enemy.hp / enemy.maxHp) * 100}%`;
     getElement<HTMLElement>('combat-enemy-hp-value').textContent = `${enemy.hp} / ${enemy.maxHp}`;
     getElement<HTMLElement>('combat-player-hp-value').textContent = `${state.player.hp} / ${state.player.maxHp}`;
-    const statusText = enemy.statuses.length
-      ? enemy.statuses.map((status) => `${status.id.toUpperCase()} ${status.stacks}`).join(' · ')
-      : 'NO ACTIVE EFFECTS';
+    const statusText = enemy.statuses.length ? enemy.statuses.map((status) => `${status.id.toUpperCase()} ${status.stacks} · ${status.duration}T`).join(' / ') : 'NO ACTIVE EFFECTS';
     getElement<HTMLElement>('combat-status').textContent = statusText;
-
     const logElement = getElement<HTMLUListElement>('combat-log');
     logElement.replaceChildren();
-    for (const message of combat.log) {
-      const item = document.createElement('li');
-      item.textContent = message;
-      logElement.append(item);
-    }
-
+    for (const message of combat.log) { const item = document.createElement('li'); item.textContent = message; logElement.append(item); }
     const finished = combat.result !== null;
     this.combatActions.classList.toggle('hidden', finished);
     this.combatResult.classList.toggle('hidden', !finished);
     if (combat.result === 'victory') {
       getElement<HTMLElement>('combat-result-title').textContent = 'VICTORY';
-      getElement<HTMLElement>('combat-result-copy').textContent = `${enemy.name} has been defeated. The path is clear.`;
+      const remaining = state.enemies.filter((candidate) => candidate.hp > 0).length;
+      getElement<HTMLElement>('combat-result-copy').textContent = remaining > 0 ? `${enemy.name} has fallen. ${remaining} foe${remaining === 1 ? '' : 's'} remain in this chamber.` : `${enemy.name} has been defeated. The chamber is clear.`;
       getElement<HTMLButtonElement>('combat-continue').classList.remove('hidden');
       getElement<HTMLButtonElement>('combat-retry').classList.add('hidden');
+      getElement<HTMLButtonElement>('combat-continue').textContent = remaining > 0 ? 'FACE THE REMAINING FOE' : 'CONTINUE';
     } else if (combat.result === 'defeat') {
-      getElement<HTMLElement>('combat-result-title').textContent = 'EXPEDITION ENDED';
-      getElement<HTMLElement>('combat-result-copy').textContent = 'The Wanderer has fallen. Restart this encounter to try again.';
+      getElement<HTMLElement>('combat-result-title').textContent = 'THE EXPEDITION ENDS';
+      getElement<HTMLElement>('combat-result-copy').textContent = 'Your unsecured findings will be lost. The biome checkpoint remains.';
       getElement<HTMLButtonElement>('combat-continue').classList.add('hidden');
       getElement<HTMLButtonElement>('combat-retry').classList.remove('hidden');
     }
   }
 
   private updateInteractionPrompt(state: Readonly<GameState>): void {
-    const nearby = !state.combat && !state.paused ? this.findNearestEnemy(state, 90) : null;
-    const message = nearby ? `E  /  ENGAGE ${nearby.name.toUpperCase()}` : '';
+    let message = '';
+    if (this.playing && !state.combat && !state.paused) {
+      const nearby = this.findNearestEnemy(state, 90);
+      if (nearby) message = `E  /  ENGAGE ${nearby.name.toUpperCase()}`;
+      else {
+        const room = state.run.rooms.find((candidate) => candidate.id === state.run.currentRoomId);
+        if (room && ['rest', 'event'].includes(room.type) && !room.cleared) message = 'E  /  INTERACT';
+      }
+    }
     if (message === this.lastPromptText) return;
     this.lastPromptText = message;
     this.interactionPrompt.textContent = message;
     this.interactionPrompt.classList.toggle('hidden', !message);
+  }
+
+  private renderMap(state: Readonly<GameState>): void {
+    const board = getElement<HTMLElement>('route-board');
+    const current = state.run.rooms.find((room) => room.id === state.run.currentRoomId);
+    const available = new Set(getAvailableRooms(state.run.rooms, state.run.currentRoomId).map((room) => room.id));
+    const byId = new Map(state.run.rooms.map((room) => [room.id, room]));
+    const xAt = (x: number): number => 50 + x * 100;
+    const yAt = (y: number): number => 150 + (y - 2) * 65;
+    const lineMarkup = state.run.rooms.flatMap((room) => room.nextRoomIds.map((nextId) => {
+      const target = byId.get(nextId);
+      return target ? `<line x1="${xAt(room.x)}" y1="${yAt(room.y)}" x2="${xAt(target.x)}" y2="${yAt(target.y)}" />` : '';
+    })).join('');
+    const nodeMarkup = state.run.rooms.map((room) => {
+      const isCurrent = room.id === current?.id;
+      const isAvailable = available.has(room.id);
+      const classes = ['map-node', isCurrent ? 'current' : '', room.cleared ? 'cleared' : '', isAvailable ? 'available' : ''].filter(Boolean).join(' ');
+      const x = 8 + room.x * 16.2;
+      const y = 50 + (room.y - 2) * 22;
+      const status = isCurrent ? 'Current room' : room.cleared ? 'Cleared' : isAvailable ? 'Open path' : 'Unexplored';
+      const disabled = !(isAvailable && !state.combat && state.run.status === 'active');
+      const icon = ROOM_ICON_PATHS[room.type];
+      const symbol = icon ? `<img class="node-icon" src="${icon}" alt="" />` : (ROOM_SYMBOLS[room.type] ?? '◇');
+      return `<button class="${classes}" style="left:${x}%;top:${y}%" data-room-id="${escapeHtml(room.id)}" aria-label="${escapeHtml(roomLabel(room.type))}, ${status}" ${disabled ? 'disabled' : ''}><span class="node-symbol" aria-hidden="true">${symbol}</span><span class="node-name">${escapeHtml(roomLabel(room.type))}</span></button>`;
+    }).join('');
+    board.innerHTML = `<svg class="route-lines" viewBox="0 0 600 300" preserveAspectRatio="none" aria-hidden="true">${lineMarkup}</svg>${nodeMarkup}`;
+    board.querySelectorAll<HTMLButtonElement>('[data-room-id]').forEach((button) => button.addEventListener('click', () => {
+      const roomId = button.dataset.roomId;
+      if (!roomId) return;
+      this.mapOpen = false;
+      this.mapDismissedForRoom = null;
+      getElement<HTMLElement>('map-overlay').classList.add('hidden');
+      this.store.enterRoom(roomId);
+      this.syncPaused();
+    }));
+  }
+
+  private renderInventory(state: Readonly<GameState>): void {
+    const equipmentGrid = getElement<HTMLElement>('equipment-grid');
+    const inventoryGrid = getElement<HTMLElement>('inventory-grid');
+    const run = state.run;
+    const equipmentOrder: EquipmentSlot[] = ['weapon', 'armor', 'helm', 'gloves', 'boots', 'ring1', 'ring2', 'amulet'];
+    equipmentGrid.innerHTML = equipmentOrder.map((slot) => {
+      const item = run.equipment[slot];
+      const name = item ? this.itemName(item) : 'Empty';
+      return `<button class="equipment-slot" type="button" data-unequip="${slot}" ${item && run.inventory.length < run.inventoryCapacity ? '' : 'disabled'}><small>${SLOT_LABELS[slot]}</small><strong>${escapeHtml(name)}</strong></button>`;
+    }).join('');
+    equipmentGrid.querySelectorAll<HTMLButtonElement>('[data-unequip]').forEach((button) => button.addEventListener('click', () => this.store.unequipItem(button.dataset.unequip as EquipmentSlot)));
+    inventoryGrid.innerHTML = run.inventory.length ? run.inventory.map((item) => this.renderItemCard(item, true)).join('') : '<div class="empty-state">Your pack is empty.<br/>The forest has yet to offer its relics.</div>';
+    this.bindItemCardActions(inventoryGrid);
+    getElement<HTMLElement>('inventory-summary').textContent = `${run.inventory.length} of ${run.inventoryCapacity} carried item slots used`;
+    getElement<HTMLElement>('pack-count').textContent = `${String(run.inventory.length).padStart(2, '0')} / ${run.inventoryCapacity}`;
+    const effective = state.player;
+    getElement<HTMLElement>('stat-summary').innerHTML = `<span>VITALITY <strong>${effective.hp} / ${effective.maxHp}</strong></span><span>ATTACK <strong>${effective.attack}</strong></span><span>ARMOR <strong>${effective.armor}</strong></span><span>CRITICAL <strong>${Math.round(effective.critChance * 100)}%</strong></span>`;
+  }
+
+  private renderRewards(state: Readonly<GameState>): void {
+    const room = state.run.rooms.find((candidate) => candidate.id === state.run.currentRoomId);
+    getElement<HTMLElement>('reward-title').textContent = room?.type === 'treasure' ? 'A Cache Beneath the Roots' : room?.type === 'boss' ? 'The Warden’s Spoils' : 'Relics Recovered';
+    getElement<HTMLElement>('reward-copy').textContent = state.run.inventory.length >= state.run.inventoryCapacity ? 'Your pack is full. Make room before claiming a relic.' : 'Choose what to carry onward.';
+    const list = getElement<HTMLElement>('reward-list');
+    list.innerHTML = state.run.pendingLoot.map((item) => {
+      const full = state.run.inventory.length >= state.run.inventoryCapacity;
+      return `<article class="item-card ${this.rarityClass(item)}">${this.itemCardBody(item)}<div class="item-actions"><button class="small-action" type="button" data-claim="${escapeHtml(item.uid)}" ${full ? 'disabled' : ''}>TAKE RELIC</button><button class="small-action" type="button" data-open-pack>OPEN PACK</button></div></article>`;
+    }).join('');
+    list.querySelectorAll<HTMLButtonElement>('[data-claim]').forEach((button) => button.addEventListener('click', () => this.store.claimLoot(button.dataset.claim ?? '')));
+    list.querySelectorAll<HTMLButtonElement>('[data-open-pack]').forEach((button) => button.addEventListener('click', () => {
+      this.rewardOpen = false;
+      getElement<HTMLElement>('reward-overlay').classList.add('hidden');
+      this.inventoryOpen = true;
+      this.renderInventory(this.store.getState());
+      getElement<HTMLElement>('inventory-overlay').classList.remove('hidden');
+      this.syncPaused();
+    }));
+  }
+
+  private renderRoomChoice(state: Readonly<GameState>, room: RoomNode): void {
+    const actions = getElement<HTMLElement>('room-choice-actions');
+    if (room.type === 'rest') {
+      getElement<HTMLElement>('choice-eyebrow').textContent = 'A QUIET SANCTUARY';
+      getElement<HTMLElement>('choice-title').textContent = 'A Place to Breathe';
+      getElement<HTMLElement>('choice-copy').textContent = `You have ${state.player.hp} of ${state.player.maxHp} vitality. The roots can mend some of your wounds.`;
+      actions.innerHTML = `<button class="choice-button" data-rest="heal"><span><strong>REST BENEATH THE BOUGHS</strong><small>Recover 38 vitality and clear active status effects.</small></span><b>✚</b></button><button class="choice-button" data-rest="leave"><span><strong>LEAVE THE SANCTUARY</strong><small>Keep your current condition and continue onward.</small></span><b>→</b></button>`;
+      actions.querySelectorAll<HTMLButtonElement>('[data-rest]').forEach((button) => button.addEventListener('click', () => { this.closeModal('room-choice-overlay'); this.store.resolveRest(button.dataset.rest === 'heal'); }));
+    } else {
+      getElement<HTMLElement>('choice-eyebrow').textContent = 'A FATEFUL CHOICE';
+      getElement<HTMLElement>('choice-title').textContent = 'The Briar’s Bargain';
+      getElement<HTMLElement>('choice-copy').textContent = 'A voice stirs beneath the stones. Every gift asks something in return.';
+      actions.innerHTML = `<button class="choice-button" data-event="blood-price"><span><strong>PAY IN BLOOD</strong><small>Lose 15 vitality to gain 30 gold.</small></span><b>＋30 G</b></button><button class="choice-button" data-event="moss-blessing"><span><strong>ACCEPT THE MOSS BLESSING</strong><small>Recover 22 vitality and offer 10 gold.</small></span><b>✚ 22</b></button><button class="choice-button" data-event="ancient-cache"><span><strong>ASK FOR AN ANCIENT RELIC</strong><small>Receive an uncommon item and let the old bargain close.</small></span><b>◇</b></button>`;
+      actions.querySelectorAll<HTMLButtonElement>('[data-event]').forEach((button) => button.addEventListener('click', () => { this.closeModal('room-choice-overlay'); this.store.resolveEvent(button.dataset.event as EventChoice); }));
+    }
+  }
+
+  private bindItemCardActions(container: HTMLElement): void {
+    container.querySelectorAll<HTMLButtonElement>('[data-equip]').forEach((button) => button.addEventListener('click', () => this.store.equipItem(button.dataset.equip ?? '')));
+    container.querySelectorAll<HTMLButtonElement>('[data-equip-ring]').forEach((button) => button.addEventListener('click', () => this.store.equipItem(button.dataset.equipRing ?? '', button.dataset.ringSlot as 'ring1' | 'ring2')));
+    container.querySelectorAll<HTMLButtonElement>('[data-discard]').forEach((button) => button.addEventListener('click', () => this.store.discardInventoryItem(button.dataset.discard ?? '')));
+  }
+
+  private renderItemCard(item: ItemInstance, actions: boolean): string {
+    const base = BASE_ITEMS[item.baseId];
+    const detail = this.itemCardBody(item);
+    let actionMarkup = '';
+    if (actions) {
+      actionMarkup = base?.slot === 'ring'
+        ? `<div class="item-actions"><button class="small-action" type="button" data-equip-ring="${escapeHtml(item.uid)}" data-ring-slot="ring1">EQUIP RING I</button><button class="small-action" type="button" data-equip-ring="${escapeHtml(item.uid)}" data-ring-slot="ring2">EQUIP RING II</button><button class="small-action" type="button" data-discard="${escapeHtml(item.uid)}">DISCARD</button></div>`
+        : `<div class="item-actions"><button class="small-action" type="button" data-equip="${escapeHtml(item.uid)}">EQUIP</button><button class="small-action" type="button" data-discard="${escapeHtml(item.uid)}">DISCARD</button></div>`;
+    }
+    return `<article class="item-card ${this.rarityClass(item)}">${detail}${actionMarkup}</article>`;
+  }
+
+  private itemCardBody(item: ItemInstance): string {
+    const base = BASE_ITEMS[item.baseId];
+    if (!base) return `<span class="item-rarity">UNKNOWN RELIC</span><h3>Uncatalogued Item</h3>`;
+    const rarity = item.rarity.toUpperCase();
+    const modList = [...base.baseStats];
+    const curse = item.curseId ? CURSES.find((candidate) => candidate.id === item.curseId) : undefined;
+    for (const id of item.affixIds) {
+      const affix = AFFIXES.find((candidate) => candidate.id === id);
+      if (affix) modList.push(...affix.mods);
+    }
+    if (curse) modList.push(...curse.mods);
+    const mods = this.formatMods(modList);
+    const affixes = item.affixIds.map((id) => AFFIXES.find((affix) => affix.id === id)?.name).filter(Boolean).join(' · ');
+    const tooltip = `${base.description}${affixes ? ` Affixes: ${affixes}.` : ''}${curse ? ` Curse: ${curse.description}` : ''}`;
+    const comparison = this.comparisonMarkup(item);
+    return `<span class="item-rarity">${rarity} · ${base.slot.toUpperCase()}</span><h3 title="${escapeHtml(tooltip)}">${escapeHtml(base.name)}</h3><p>${escapeHtml(base.description)}</p><div class="item-mods">${escapeHtml(mods || 'NO STAT MODIFIERS')}${affixes ? `<br/>${escapeHtml(affixes)}` : ''}</div>${curse ? `<div class="item-curse">CURSED · ${escapeHtml(curse.name)}<br/>${escapeHtml(curse.description)}</div>` : ''}${comparison}`;
+  }
+
+  private comparisonMarkup(item: ItemInstance): string {
+    const base = BASE_ITEMS[item.baseId];
+    if (!base) return '';
+    const slots: EquipmentSlot[] = base.slot === 'ring' ? ['ring1', 'ring2'] : [base.slot];
+    const equipment = this.store.getState().run.equipment;
+    const candidate = this.itemStatValues(item);
+    const keys: StatId[] = ['attack', 'armor', 'maxHp', 'critChance', 'critMultiplier'];
+    const labels: Record<StatId, string> = { attack: 'ATK', armor: 'ARM', maxHp: 'HP', critChance: 'CRIT', critMultiplier: 'CRIT DMG' };
+    const comparisons = slots.map((slot) => {
+      const equipped = equipment[slot];
+      if (!equipped) return `${SLOT_LABELS[slot].toUpperCase()}: EMPTY`;
+      const current = this.itemStatValues(equipped);
+      const deltas = keys.map((key) => {
+        const difference = (candidate[key] ?? 0) - (current[key] ?? 0);
+        if (Math.abs(difference) < 0.0001) return '';
+        const value = key === 'critChance' ? `${Math.round(difference * 100)}%` : `${Number(difference.toFixed(1))}`;
+        return `${labels[key]} ${difference > 0 ? '+' : ''}${value}`;
+      }).filter(Boolean);
+      return `${SLOT_LABELS[slot].toUpperCase()}: ${deltas.join(' / ') || 'NO STAT CHANGE'}`;
+    });
+    return `<div class="item-comparison">${comparisons.map(escapeHtml).join('<br/>')}</div>`;
+  }
+
+  private itemStatValues(item: ItemInstance): Partial<Record<StatId, number>> {
+    const base = BASE_ITEMS[item.baseId];
+    const totals: Partial<Record<StatId, number>> = {};
+    const add = (mods: readonly StatMod[]): void => { for (const mod of mods) totals[mod.stat] = (totals[mod.stat] ?? 0) + mod.value; };
+    if (base) add(base.baseStats);
+    for (const id of item.affixIds) { const affix = AFFIXES.find((candidate) => candidate.id === id); if (affix) add(affix.mods); }
+    if (item.curseId) { const curse = CURSES.find((candidate) => candidate.id === item.curseId); if (curse) add(curse.mods); }
+    return totals;
+  }
+
+  private formatMods(mods: readonly StatMod[]): string {
+    const sums: Partial<Record<StatId, number>> = {};
+    for (const mod of mods) { const stat = mod.stat as StatId; sums[stat] = (sums[stat] ?? 0) + mod.value; }
+    const labels: Record<StatId, string> = { attack: 'ATK', armor: 'ARM', maxHp: 'HP', critChance: 'CRIT', critMultiplier: 'CRIT DMG' };
+    return (Object.keys(sums) as StatId[]).map((key) => `${labels[key]} ${((sums[key] ?? 0) > 0 ? '+' : '')}${key === 'critChance' ? `${Math.round((sums[key] ?? 0) * 100)}%` : sums[key]}`).join(' · ');
+  }
+  private itemName(item: ItemInstance): string { return BASE_ITEMS[item.baseId]?.name ?? 'Unknown Relic'; }
+  private rarityClass(item: ItemInstance): string { return `rarity-${item.rarity}`; }
+
+  private showVictory(state: Readonly<GameState>): void {
+    const overlay = getElement<HTMLElement>('victory-overlay');
+    overlay.classList.remove('hidden');
+    getElement<HTMLElement>('victory-stats').innerHTML = `<span>${state.run.kills} FOES DEFEATED</span><span>${state.run.gold} GOLD</span><span>${state.run.xp} XP</span>`;
+  }
+
+  private showToast(message: string): void {
+    if (!message || message === this.lastToast) return;
+    this.lastToast = message;
+    const toast = getElement<HTMLElement>('toast');
+    toast.textContent = message;
+    toast.classList.remove('hidden');
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => toast.classList.add('hidden'), 3200);
   }
 
   private frame = (timestamp: number): void => {
@@ -321,16 +703,14 @@ export class GameApp {
     const rawDelta = this.previousTimestamp === 0 ? 0 : (timestamp - this.previousTimestamp) / 1000;
     const deltaSeconds = Math.min(rawDelta, 0.05);
     this.previousTimestamp = timestamp;
-
     const state = this.store.getState();
-    if (!state.paused && !state.combat && deltaSeconds > 0) {
+    if (this.playing && !state.paused && !state.combat && state.run.status === 'active' && deltaSeconds > 0) {
       const movement = this.input.getMovement();
       if (movement.x !== 0 || movement.y !== 0) {
         const player = movePlayer(state.player, movement, deltaSeconds, state.map);
         if (player !== state.player) this.store.setPlayer(player, false);
       }
     }
-
     const latestState = this.store.getState();
     if (this.hudPreferences.position) this.updatePosition(latestState);
     this.updateInteractionPrompt(latestState);

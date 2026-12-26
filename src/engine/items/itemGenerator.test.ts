@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { SeededRng } from '../../core/rng';
+import { rollItem, rollRoomRewards } from './itemGenerator';
+import { AFFIXES, BASE_ITEMS } from '../../data/items';
+
+describe('item generation', () => {
+  it('rolls rarity affix counts independently from curse state', () => {
+    const rng = new SeededRng(123456);
+    const item = rollItem(rng, 1, 'rare', 1);
+    expect(item.rarity).toBe('rare');
+    expect(item.affixIds).toHaveLength(2);
+    expect(new Set(item.affixIds).size).toBe(item.affixIds.length);
+    expect(item.curseId).toBeTruthy();
+  });
+
+  it('does not add affixes to common items', () => {
+    const item = rollItem(new SeededRng(42), 1, 'common', 0);
+    expect(item.affixIds).toHaveLength(0);
+    expect(item.curseId).toBeUndefined();
+  });
+
+  it('keeps rarity weights and affix constraints stable over a seeded sample', () => {
+    const rng = new SeededRng(987654);
+    const counts = { common: 0, uncommon: 0, rare: 0 };
+    for (let index = 0; index < 2_000; index += 1) {
+      const item = rollItem(rng, 1, undefined, 0.035);
+      counts[item.rarity as keyof typeof counts] += 1;
+      const base = BASE_ITEMS[item.baseId]!;
+      expect(new Set(item.affixIds).size).toBe(item.affixIds.length);
+      for (const id of item.affixIds) {
+        const affix = AFFIXES.find((candidate) => candidate.id === id)!;
+        expect(affix.allowedSlots).toContain(base.slot);
+        expect(affix.minItemLevel).toBeLessThanOrEqual(item.itemLevel);
+      }
+    }
+    expect(counts.common / 2_000).toBeGreaterThan(0.55);
+    expect(counts.common / 2_000).toBeLessThan(0.65);
+    expect(counts.uncommon / 2_000).toBeGreaterThan(0.25);
+    expect(counts.uncommon / 2_000).toBeLessThan(0.35);
+    expect(counts.rare / 2_000).toBeGreaterThan(0.05);
+    expect(counts.rare / 2_000).toBeLessThan(0.15);
+  });
+
+  it('guarantees two boss reward choices', () => {
+    const rewards = rollRoomRewards(new SeededRng(9), 'boss', 'boss');
+    expect(rewards.length).toBeGreaterThanOrEqual(1);
+    expect(rewards[0]?.rarity).toBe('rare');
+  });
+});

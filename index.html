@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#101710" />
-    <meta name="description" content="Ashen Veil — a fullscreen 2D roguelike expedition." />
+    <meta name="theme-color" content="#10130f" />
+    <meta name="description" content="Ashen Veil — a dark fantasy roguelike expedition through the Verdant Verge." />
     <title>Ashen Veil</title>
   </head>
   <body>
@@ -25,47 +25,102 @@
         <div id="hud-position" class="hud-metric hidden"><span>POSITION</span><strong id="hud-position-value">—</strong></div>
       </div>
 
+      <div class="world-tools" id="world-tools" aria-label="Game panels">
+        <button id="map-button" class="world-tool" type="button" title="Map (M)" aria-label="Open map"><span class="tool-glyph">⌘</span><span>MAP</span><kbd>M</kbd></button>
+        <button id="inventory-button" class="world-tool" type="button" title="Inventory (I)" aria-label="Open inventory"><span class="tool-glyph">◇</span><span>PACK</span><kbd>I</kbd></button>
+      </div>
+
       <button id="settings-button" class="settings-button" type="button" aria-label="Open settings" aria-expanded="false" title="Settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Z"/><path d="m19.4 13.5 1.1.9-1.1 1.9-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-2.2l-.4-1.4a7.6 7.6 0 0 1-1.7 0l-.8 1.2-2-.9.2-1.5a7.5 7.5 0 0 1-1.2-1.2l-1.5.2-.9-2 1.2-.8a7.6 7.6 0 0 1 0-1.7l-1.2-.8.9-2 1.5.2a7.5 7.5 0 0 1 1.2-1.2l-.2-1.5 2-.9.8 1.2a7.6 7.6 0 0 1 1.7 0l.8-1.2 2 .9-.2 1.5a7.5 7.5 0 0 1 1.2 1.2l1.5-.2.9 2-1.2.8a7.6 7.6 0 0 1 0 1.7Z"/></svg>
       </button>
 
-      <section id="settings-panel" class="settings-panel hidden" aria-hidden="true" aria-label="Game settings">
-        <header class="panel-header">
-          <div><span class="eyebrow">ASHEN VEIL / CONFIGURATION</span><h1>Settings</h1></div>
-          <button id="settings-close" class="close-button" type="button" aria-label="Close settings">×</button>
-        </header>
-        <section class="settings-box">
-          <div class="settings-box-heading"><div><span class="eyebrow">DISPLAY</span><h2>Game HUD</h2></div><span class="settings-index">01 / 01</span></div>
-          <p class="settings-description">The interface is hidden by default. Enable only the information you want to see while exploring.</p>
-          <label class="setting-row"><span><strong>Health bar</strong><small>Current and maximum vitality</small></span><input type="checkbox" data-hud-setting="health" /></label>
-          <label class="setting-row"><span><strong>Character</strong><small>Name and current level</small></span><input type="checkbox" data-hud-setting="character" /></label>
-          <label class="setting-row"><span><strong>FPS counter</strong><small>Rendering frame rate</small></span><input type="checkbox" data-hud-setting="fps" /></label>
-          <label class="setting-row"><span><strong>Position</strong><small>Current map tile coordinates</small></span><input type="checkbox" data-hud-setting="position" /></label>
-        </section>
-        <section class="settings-box fullscreen-box">
-          <div><span class="eyebrow">VIEWPORT</span><h2>Display mode</h2><p class="settings-description">The game fills the browser viewport automatically. Fullscreen hides browser chrome when permitted.</p></div>
-          <button id="fullscreen-button" class="secondary-button" type="button">ENTER FULLSCREEN</button>
-        </section>
-        <footer class="panel-footer"><span>WASD / ARROWS · MOVE</span><span>E · ENGAGE</span><span>ESC · SETTINGS</span></footer>
+      <div id="interaction-prompt" class="interaction-prompt hidden" role="status" aria-live="polite"></div>
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <section id="main-menu" class="screen-overlay main-menu" aria-label="Main menu">
+        <div class="menu-backdrop"></div>
+        <div class="menu-content">
+          <span class="menu-kicker">A ROGUELIKE EXPEDITION</span>
+          <div class="menu-title-wrap"><span class="menu-sigil">✧</span><h1>ASHEN <em>VEIL</em></h1><span class="menu-subtitle">THE VERDANT VERGE</span></div>
+          <div class="menu-divider"><span></span><i>✦</i><span></span></div>
+          <p class="menu-copy">The old paths have withered. Beyond the veil, something still remembers your name.</p>
+          <div class="menu-actions">
+            <button id="continue-button" class="menu-button primary-menu-button hidden" type="button">CONTINUE EXPEDITION <small>RESUME FROM THE LAST SAFE MOMENT</small></button>
+            <button id="new-run-button" class="menu-button" type="button">BEGIN A NEW EXPEDITION <small>ENTER THE VERDANT VERGE</small></button>
+            <button id="menu-export-button" class="menu-link" type="button">EXPORT LOCAL SAVE</button>
+            <label class="menu-link import-label" for="import-save-input">IMPORT LOCAL SAVE</label>
+            <input id="import-save-input" class="visually-hidden" type="file" accept="application/json,.json" />
+          </div>
+          <span class="menu-version">FIELD RECORD 02 · BIOME I</span>
+        </div>
       </section>
 
-      <div id="interaction-prompt" class="interaction-prompt hidden" role="status" aria-live="polite"></div>
+      <section id="map-overlay" class="screen-overlay modal-layer hidden" aria-label="Expedition map">
+        <div class="lore-panel map-panel">
+          <header class="modal-heading"><div><span class="eyebrow">BIOME I / ROUTE CHART</span><h2>The Verdant Verge</h2><p>Every passage leads deeper into the old forest.</p></div><button class="close-button" data-close="map-overlay" type="button" aria-label="Close map">×</button></header>
+          <div id="route-board" class="route-board"></div>
+          <div class="map-legend"><span><i class="legend-dot current"></i> CURRENT</span><span><i class="legend-dot available"></i> OPEN PATH</span><span><i class="legend-dot cleared"></i> CLEARED</span><span class="map-hint">SELECT AN OPEN NODE TO TRAVEL</span></div>
+        </div>
+      </section>
 
-      <section id="combat-overlay" class="combat-overlay hidden" aria-label="Combat encounter">
-        <div class="combat-panel">
+      <section id="inventory-overlay" class="screen-overlay modal-layer hidden" aria-label="Inventory and equipment">
+        <div class="lore-panel inventory-panel">
+          <header class="modal-heading"><div><span class="eyebrow">FIELD KIT / CHARACTER</span><h2>Inventory</h2><p id="inventory-summary">12 slots available</p></div><button class="close-button" data-close="inventory-overlay" type="button" aria-label="Close inventory">×</button></header>
+          <div class="inventory-layout">
+            <section class="equipment-section"><div class="section-label">EQUIPPED RELICS</div><div id="equipment-grid" class="equipment-grid"></div><div id="stat-summary" class="stat-summary"></div></section>
+            <section class="pack-section"><div class="section-label">CARRIED ITEMS <span id="pack-count">00 / 12</span></div><div id="inventory-grid" class="inventory-grid"></div></section>
+          </div>
+          <footer class="panel-note">SELECT AN ITEM TO EQUIP OR DISCARD · RINGS MAY USE EITHER RING SLOT</footer>
+        </div>
+      </section>
+
+      <section id="reward-overlay" class="screen-overlay modal-layer hidden" aria-label="Room rewards">
+        <div class="lore-panel reward-panel">
+          <header class="modal-heading"><div><span class="eyebrow">RELICS RECOVERED</span><h2 id="reward-title">A Cache Beneath the Roots</h2><p id="reward-copy">Choose what to carry onward.</p></div><button class="close-button" data-close="reward-overlay" type="button" aria-label="Close rewards">×</button></header>
+          <div id="reward-list" class="reward-list"></div>
+          <footer class="reward-footer"><span class="panel-note">CARRIED ITEMS ARE LOST IF THE EXPEDITION ENDS BEFORE THE BIOME IS CLEARED.</span><button id="leave-loot-button" class="small-action" type="button">LEAVE REMAINING RELICS</button></footer>
+        </div>
+      </section>
+
+      <section id="room-choice-overlay" class="screen-overlay modal-layer hidden" aria-label="Room decision">
+        <div class="lore-panel choice-panel">
+          <header class="modal-heading"><div><span id="choice-eyebrow" class="eyebrow">AN OLD SANCTUARY</span><h2 id="choice-title">A Place to Breathe</h2><p id="choice-copy">The roots shelter a quiet place.</p></div><button class="close-button" data-close="room-choice-overlay" type="button" aria-label="Close decision">×</button></header>
+          <div id="room-choice-actions" class="choice-actions"></div>
+        </div>
+      </section>
+
+      <section id="combat-overlay" class="screen-overlay modal-layer hidden" aria-label="Combat encounter">
+        <div class="combat-panel lore-panel">
           <header class="combat-header"><div><span class="eyebrow">ENCOUNTER / VERDANT VERGE</span><h2 id="combat-enemy-name">MOSSBOUND SENTINEL</h2></div><span id="combat-turn" class="combat-turn">TURN 01</span></header>
           <div class="combat-health-block"><div class="combat-health-line"><span>ENEMY VITALITY</span><strong id="combat-enemy-hp-value">38 / 38</strong></div><div class="combat-health-track"><span id="combat-enemy-hp-fill"></span></div></div>
           <div class="combat-health-line player-health-line"><span>YOUR VITALITY</span><strong id="combat-player-hp-value">100 / 100</strong></div>
           <div class="combat-status"><span>ACTIVE EFFECTS</span><strong id="combat-status">NO ACTIVE EFFECTS</strong></div>
           <div id="combat-actions" class="combat-actions">
-            <button class="action-button" type="button" data-action="strike"><span><strong>Strike</strong><small>Reliable physical attack</small></span><kbd>01</kbd></button>
-            <button class="action-button" type="button" data-action="heavy-strike"><span><strong>Heavy Strike</strong><small>High damage · slower opening</small></span><kbd>02</kbd></button>
-            <button class="action-button venom-action" type="button" data-action="venom-strike"><span><strong>Venom Strike</strong><small>Damage and apply poison</small></span><kbd>03</kbd></button>
-            <button class="action-button" type="button" data-action="guard"><span><strong>Guard</strong><small>Reduce the next incoming hit</small></span><kbd>04</kbd></button>
+            <button class="action-button" type="button" data-action="strike"><img class="action-icon" src="/assets/ui/icons/sword.png" alt="" /><span><strong>Strike</strong><small>Reliable physical attack</small></span><kbd>1</kbd></button>
+            <button class="action-button" type="button" data-action="heavy-strike"><img class="action-icon" src="/assets/ui/icons/sword.png" alt="" /><span><strong>Heavy Strike</strong><small>High damage · slower opening</small></span><kbd>2</kbd></button>
+            <button class="action-button venom-action" type="button" data-action="venom-strike"><img class="action-icon" src="/assets/ui/icons/potion.png" alt="" /><span><strong>Venom Strike</strong><small>Damage and apply poison</small></span><kbd>3</kbd></button>
+            <button class="action-button" type="button" data-action="guard"><img class="action-icon" src="/assets/ui/icons/shield.png" alt="" /><span><strong>Guard</strong><small>Reduce the next incoming hit</small></span><kbd>4</kbd></button>
           </div>
-          <div id="combat-result" class="combat-result hidden"><h3 id="combat-result-title">VICTORY</h3><p id="combat-result-copy"></p><button id="combat-continue" class="primary-button" type="button">CONTINUE EXPLORING</button><button id="combat-retry" class="primary-button hidden" type="button">RETRY ENCOUNTER</button></div>
+          <div id="combat-result" class="combat-result hidden"><h3 id="combat-result-title">VICTORY</h3><p id="combat-result-copy"></p><button id="combat-continue" class="primary-button" type="button">CONTINUE</button><button id="combat-retry" class="primary-button hidden" type="button">RETURN TO CHECKPOINT</button></div>
           <div class="combat-log-wrap"><div class="combat-log-heading"><span>COMBAT LOG</span><span>RECENT EVENTS</span></div><ul id="combat-log" class="combat-log"></ul></div>
         </div>
+      </section>
+
+      <section id="victory-overlay" class="screen-overlay modal-layer hidden" aria-label="Biome victory">
+        <div class="lore-panel ending-panel"><span class="eyebrow">BIOME I / CLEARED</span><div class="ending-sigil">✦</div><h2>The Veil Has Fallen</h2><p>The Hollow Warden is still. For a moment, the forest remembers how to breathe.</p><div id="victory-stats" class="ending-stats"></div><button id="victory-menu-button" class="primary-button" type="button">RETURN TO MAIN MENU</button></div>
+      </section>
+
+      <section id="settings-panel" class="settings-panel hidden" aria-hidden="true" aria-label="Game settings">
+        <header class="panel-header"><div><span class="eyebrow">ASHEN VEIL / CONFIGURATION</span><h1>Settings</h1></div><button id="settings-close" class="close-button" type="button" aria-label="Close settings">×</button></header>
+        <section class="settings-box"><div class="settings-box-heading"><div><span class="eyebrow">DISPLAY</span><h2>Game HUD</h2></div><span class="settings-index">01 / 01</span></div><p class="settings-description">The interface is hidden by default. Enable only the information you want to see while exploring.</p>
+          <label class="setting-row"><span><strong>Health bar</strong><small>Current and maximum vitality</small></span><input type="checkbox" data-hud-setting="health" /></label>
+          <label class="setting-row"><span><strong>Character</strong><small>Name and current level</small></span><input type="checkbox" data-hud-setting="character" /></label>
+          <label class="setting-row"><span><strong>FPS counter</strong><small>Rendering frame rate</small></span><input type="checkbox" data-hud-setting="fps" /></label>
+          <label class="setting-row"><span><strong>Position</strong><small>Current map tile coordinates</small></span><input type="checkbox" data-hud-setting="position" /></label>
+        </section>
+        <section class="settings-box fullscreen-box"><div><span class="eyebrow">VIEWPORT</span><h2>Display mode</h2><p class="settings-description">The game fills the browser viewport automatically. Fullscreen hides browser chrome when permitted.</p></div><button id="fullscreen-button" class="secondary-button" type="button">ENTER FULLSCREEN</button></section>
+        <section class="settings-box save-box"><div><span class="eyebrow">LOCAL DATA</span><h2>Save file</h2><p class="settings-description">Run progress is stored in this browser. Export a backup before clearing browser data or changing devices.</p></div><div class="save-actions"><button id="settings-export-button" class="secondary-button" type="button">EXPORT JSON</button><label class="secondary-button import-button" for="settings-import-input">IMPORT JSON</label><input id="settings-import-input" class="visually-hidden" type="file" accept="application/json,.json" /></div></section>
+        <footer class="panel-footer"><span>WASD / ARROWS · MOVE</span><span>E · ENGAGE</span><span>M · MAP</span><span>I · PACK</span><span>ESC · SETTINGS</span></footer>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>

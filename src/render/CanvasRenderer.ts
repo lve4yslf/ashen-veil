@@ -2,12 +2,12 @@ import type { CameraState, Enemy, GameState, ViewportSize, WorldMap } from '../c
 import { getTile } from '../engine/map';
 
 const COLORS = {
-  wall: '#26372b',
-  floorA: '#263a2b',
-  floorB: '#2a3d2e',
-  moss: '#354634',
-  stone: '#4c5142',
-  water: '#263d3c',
+  wall: '#202d23',
+  floorA: '#293a2b',
+  floorB: '#2d3e2f',
+  moss: '#3d5134',
+  stone: '#535746',
+  water: '#243c3b',
   grid: 'rgba(8, 14, 10, .12)',
   player: '#d2dda9',
   playerShadow: 'rgba(5, 10, 6, .45)',
@@ -100,6 +100,10 @@ export class CanvasRenderer {
             ctx.fillStyle = COLORS.water;
             ctx.fillRect(px, py, tile, tile);
           }
+          // Subtle floor grain keeps the chamber from reading as a flat grid.
+          const grain = (x * 17 + y * 31) % 7;
+          ctx.fillStyle = grain < 3 ? 'rgba(190, 199, 147, .045)' : 'rgba(5, 10, 6, .04)';
+          ctx.fillRect(px + 4 + grain * 2, py + 8 + (grain % 3) * 5, 2 + (grain % 2), 1);
           ctx.strokeStyle = COLORS.grid;
           ctx.strokeRect(px + .5, py + .5, tile - 1, tile - 1);
         }
@@ -109,14 +113,24 @@ export class CanvasRenderer {
 
   private drawAmbientMarks(ctx: CanvasRenderingContext2D, map: WorldMap): void {
     const tile = map.tileSize;
-    for (let y = 2; y < map.height - 2; y += 3) {
-      for (let x = 2; x < map.width - 2; x += 4) {
-        const code = (x * 29 + y * 17) % 11;
-        if (code > 2) continue;
+    for (let y = 2; y < map.height - 2; y += 2) {
+      for (let x = 2; x < map.width - 2; x += 3) {
+        const code = (x * 29 + y * 17) % 17;
+        if (code > 3) continue;
         const px = x * tile + (code * 5) % 18 + 5;
         const py = y * tile + (code * 7) % 18 + 5;
-        ctx.fillStyle = 'rgba(192, 207, 153, .12)';
-        ctx.fillRect(px, py, 2, 2);
+        if (code === 0) {
+          ctx.fillStyle = 'rgba(146, 170, 102, .18)';
+          ctx.beginPath(); ctx.ellipse(px, py, 6, 2, -.55, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = 'rgba(193, 207, 146, .16)'; ctx.fillRect(px - 1, py - 3, 1, 4);
+        } else if (code === 1) {
+          ctx.fillStyle = 'rgba(165, 181, 112, .2)';
+          ctx.beginPath(); ctx.arc(px, py, 2 + (x % 2), 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = 'rgba(212, 217, 154, .35)'; ctx.fillRect(px - 1, py - 1, 2, 1);
+        } else {
+          ctx.fillStyle = 'rgba(194, 207, 153, .11)'; ctx.fillRect(px, py, 2, 2);
+          ctx.fillStyle = 'rgba(194, 207, 153, .07)'; ctx.fillRect(px + 3, py + 2, 1, 1);
+        }
       }
     }
   }
@@ -125,33 +139,59 @@ export class CanvasRenderer {
     ctx.save();
     ctx.translate(Math.round(x), Math.round(y));
     ctx.fillStyle = COLORS.playerShadow;
-    ctx.beginPath(); ctx.ellipse(1, 7, 12, 6, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#9cab7c'; ctx.fillRect(-7, -5, 14, 13);
-    ctx.fillStyle = '#1a251b'; ctx.fillRect(-5, -3, 10, 9);
-    ctx.fillStyle = COLORS.player; ctx.fillRect(-4, -11, 8, 7);
-    ctx.fillStyle = '#eff0d1'; ctx.fillRect(1, -9, 2, 2);
-    ctx.fillStyle = '#687c57'; ctx.fillRect(-9, -2, 3, 8); ctx.fillRect(6, -2, 3, 8);
-    ctx.strokeStyle = 'rgba(213, 226, 177, .45)'; ctx.strokeRect(-7.5, -11.5, 15, 20);
+    ctx.beginPath(); ctx.ellipse(1, 8, 15, 7, 0, 0, Math.PI * 2); ctx.fill();
+    // Cloak and leather silhouette.
+    ctx.fillStyle = '#526348';
+    ctx.beginPath(); ctx.moveTo(-10, -2); ctx.lineTo(-7, 9); ctx.lineTo(0, 14); ctx.lineTo(8, 9); ctx.lineTo(10, -2); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#8a9d70'; ctx.fillRect(-7, -4, 14, 13);
+    ctx.fillStyle = '#354632'; ctx.fillRect(-5, -2, 10, 10);
+    ctx.fillStyle = '#c9c69c'; ctx.beginPath(); ctx.arc(0, -8, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#e7e1bb'; ctx.fillRect(2, -9, 2, 2);
+    ctx.strokeStyle = 'rgba(219, 226, 174, .5)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(-7, 1); ctx.lineTo(0, 11); ctx.lineTo(7, 1); ctx.stroke();
+    ctx.fillStyle = '#aeb88a'; ctx.fillRect(-11, -2, 3, 8); ctx.fillRect(8, -2, 3, 8);
     ctx.restore();
   }
 
   private drawEnemy(ctx: CanvasRenderingContext2D, enemy: Enemy, targeted: boolean): void {
     const { x, y } = enemy.position;
     const radius = enemy.radius;
+    const boss = enemy.tier === 'boss';
+    const elite = enemy.tier === 'elite';
     ctx.save();
     ctx.translate(Math.round(x), Math.round(y));
-    ctx.fillStyle = 'rgba(5, 10, 6, .42)';
-    ctx.beginPath(); ctx.ellipse(1, 7, radius + 4, 6, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = enemy.definitionId === 'rotling' ? '#576c45' : '#665143';
-    ctx.fillRect(-radius, -radius + 3, radius * 2, radius + 6);
-    ctx.fillStyle = enemy.definitionId === 'rotling' ? '#8d9d61' : '#a56e4e';
-    ctx.fillRect(-radius + 3, -radius, radius * 2 - 6, radius + 2);
-    ctx.fillStyle = enemy.definitionId === 'rotling' ? '#d1dc8a' : '#d39467';
-    ctx.fillRect(-5, -radius + 2, 3, 3); ctx.fillRect(3, -radius + 2, 3, 3);
-    ctx.fillStyle = '#2a251d'; ctx.fillRect(-4, -radius + 3, 2, 2); ctx.fillRect(4, -radius + 3, 2, 2);
-    ctx.strokeStyle = targeted ? 'rgba(211, 224, 166, .85)' : 'rgba(231, 178, 133, .28)';
-    ctx.lineWidth = targeted ? 2 : 1;
-    ctx.strokeRect(-radius + .5, -radius + .5, radius * 2 - 1, radius + 9);
+    ctx.fillStyle = 'rgba(5, 10, 6, .48)';
+    ctx.beginPath(); ctx.ellipse(1, radius * .55, radius + 7, 7, 0, 0, Math.PI * 2); ctx.fill();
+    if (targeted) {
+      ctx.strokeStyle = 'rgba(218, 198, 132, .68)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.ellipse(0, 3, radius + 8, radius * .62 + 4, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (boss || elite) {
+      ctx.strokeStyle = boss ? 'rgba(194, 117, 77, .55)' : 'rgba(174, 158, 101, .5)';
+      ctx.lineWidth = boss ? 3 : 2;
+      ctx.beginPath(); ctx.arc(0, -2, radius + (boss ? 8 : 5), -.2, Math.PI * 1.8); ctx.stroke();
+    }
+    const body = boss ? '#493d38' : elite ? '#594a34' : enemy.definitionId === 'rotling' ? '#576c45' : '#665143';
+    const highlight = boss ? '#987052' : elite ? '#9b8050' : enemy.definitionId === 'rotling' ? '#8d9d61' : '#a56e4e';
+    ctx.fillStyle = body;
+    ctx.beginPath(); ctx.ellipse(0, 0, radius + 1, radius + (boss ? 8 : 4), 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = highlight;
+    ctx.beginPath(); ctx.ellipse(-1, -4, radius * .72, radius * .76, -.15, Math.PI, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = boss ? '#d49c69' : elite ? '#d0b479' : '#c8c18c';
+    ctx.lineWidth = boss ? 3 : 2;
+    ctx.beginPath();
+    ctx.moveTo(-radius * .75, -radius * .55); ctx.lineTo(-radius * 1.05, -radius - (boss ? 16 : 8));
+    ctx.moveTo(radius * .75, -radius * .55); ctx.lineTo(radius * 1.05, -radius - (boss ? 16 : 8));
+    ctx.stroke();
+    ctx.fillStyle = boss ? '#f0b77d' : '#d1dc8a';
+    const eye = boss ? 4 : 3;
+    ctx.fillRect(-radius * .42, -radius * .2, eye, eye);
+    ctx.fillRect(radius * .22, -radius * .2, eye, eye);
+    ctx.fillStyle = '#211d17'; ctx.fillRect(-radius * .42 + 1, -radius * .2 + 1, 1, 1); ctx.fillRect(radius * .22 + 1, -radius * .2 + 1, 1, 1);
+    if (boss) {
+      ctx.strokeStyle = 'rgba(225, 171, 111, .7)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(-6, 9); ctx.lineTo(0, 13); ctx.lineTo(7, 9); ctx.stroke();
+    }
     ctx.restore();
   }
 
