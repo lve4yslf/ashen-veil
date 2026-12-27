@@ -11,17 +11,21 @@ describe('Veil Sanctum meta profile', () => {
     expect(getMetaInventoryCapacity(meta)).toBe(12);
   });
 
-  it('unlocks Biome II and III sequentially after the previous boss is defeated', () => {
-    const starting = createDefaultMeta();
-    expect(isBiomeUnlocked(starting, 1)).toBe(true);
-    expect(isBiomeUnlocked(starting, 2)).toBe(false);
-    const afterVerdantBoss = unlockNextBiome(starting, 1);
-    expect(afterVerdantBoss.unlockedBiomeIndices).toEqual([1, 2]);
-    expect(isBiomeUnlocked(afterVerdantBoss, 2)).toBe(true);
-    expect(isBiomeUnlocked(afterVerdantBoss, 3)).toBe(false);
-    const afterIronBoss = unlockNextBiome(afterVerdantBoss, 2);
-    expect(afterIronBoss.unlockedBiomeIndices).toEqual([1, 2, 3]);
-    expect(unlockNextBiome(afterIronBoss, 3).unlockedBiomeIndices).toEqual([1, 2, 3]);
+  it('unlocks all six campaign biomes sequentially and opens endgame only after the final boss', () => {
+    let meta = createDefaultMeta();
+    expect(isBiomeUnlocked(meta, 1)).toBe(true);
+    expect(isBiomeUnlocked(meta, 2)).toBe(false);
+    for (let cleared = 1; cleared < 6; cleared += 1) {
+      meta = unlockNextBiome(meta, cleared);
+      expect(isBiomeUnlocked(meta, cleared + 1)).toBe(true);
+      expect(meta.endgameUnlocked).not.toBe(true);
+    }
+    expect(meta.unlockedBiomeIndices).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(meta.endgameUnlocked).toBeFalsy();
+    meta = unlockNextBiome(meta, 6);
+    expect(meta.endgameUnlocked).toBe(true);
+    expect(isValidMetaProgression(meta)).toBe(true);
+    expect(unlockNextBiome(meta, 6).endgameUnlocked).toBe(true);
   });
 
   it('migrates legacy v1 profiles without losing Sanctum currency or relics', () => {

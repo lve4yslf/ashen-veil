@@ -1,41 +1,56 @@
-# ASHEN VEIL — v0.8.0: World Expansion
+# ASHEN VEIL — v0.9.0: The Last Frontiers
 
 A 2D top-down dark-fantasy action roguelike built with TypeScript, Vite and Canvas 2D.
 
-This build extends the Phase 5.5 foundation with two playable expedition biomes while preserving real-time combat, four character archetypes, the Veil Sanctum meta loop, and the save/checkpoint systems.
+This build completes the six-biome campaign and adds the Endless Rift endgame loop. It is based on the user-provided v0.7.0 source, carrying forward the Phase 5.5 hardening, Phase 6 world expansion and v0.7.0 Complete Basic Game Polish.
 
-## Phase 6 highlights
+## Phase 7 highlights
 
-- Playable Iron Highlands and Drowned Hollows with biome-specific maps, terrain, enemy rosters, Elites, Bosses and loot.
-- New biome selection in the title screen; Boss victories unlock the next biome in order.
-- New themed terrain art, SVG water/bog/reed tiles, water movement penalties and encounter terrain hazards.
-- New enemy attack profiles, biome-specific Shard/Gold/XP rewards, rarity curves, item pools and Tier 3 affixes.
-- Biome-matched starter weapons and item-level floors make the new expeditions immediately playable.
-- Existing XP/Gold, Merchant, Sanctum, Relic Vault, Secure/Prepare and item combat modifiers carry forward across all biomes.
-- Legacy saves without biome unlock data migrate safely to the Verdant Verge.
-- New maps are deterministic per biome and preserve a traversable route between spawn and encounter staging areas.
-- The previous Phase 5.5 persistence hardening, progression loop, inventory/Vault previews, game-feel effects and view-module split are retained.
+- Playable **The Ember Crucible**, **The Shattered Firmament**, and **The Veil’s Heart**.
+- Each final frontier has a unique biome map theme, terrain vocabulary, hazard/movement behavior, three normal enemies, one Elite and one Boss.
+- Boss-gated progression now runs sequentially through all six biomes. Defeating The Unwritten King opens the Endless Rift.
+- New biome terrain textures are stored locally in `public/assets/biomes/`; the Canvas renderer retains procedural fallbacks.
+- Added 18 biome-specific item bases, Tier 4/Tier 5 affixes, and three final-frontier curses.
+- New starter weapons, item-level floors, rarity distributions and Shard/Gold/XP reward curves are configured by biome.
+- Room labels, Rest-room copy, event flavor text, treasure titles and boss reward titles are now data-driven for all six biomes.
+- Added the Endless Rift: each final Boss clear advances the depth, generates a new deterministic route, increases enemy health/attack/armor, scales rewards and records the best depth reached.
+- Rift checkpoints are refreshed at each depth. Defeat returns the player to that depth’s checkpoint and drops unsecured run items as usual.
+- Existing characters, Beginner/Advanced controls, real-time combat, Sanctum, Vault, Secure/Prepare, save migration, merchant, XP and all previous VFX/SFX remain supported.
 
-## Current progression systems
+## Campaign progression
+
+1. **The Verdant Verge** — available on a fresh profile.
+2. **The Iron Highlands** — unlocked by defeating The Hollow Warden.
+3. **The Drowned Hollows** — unlocked by defeating The Iron Colossus.
+4. **The Ember Crucible** — unlocked by defeating The Bell Below.
+5. **The Shattered Firmament** — unlocked by defeating The Pyreheart Monarch.
+6. **The Veil’s Heart** — unlocked by defeating The Astral Regent.
+
+Defeating **The Unwritten King** after clearing The Veil’s Heart unlocks **The Endless Rift** from the title screen.
+
+## Endless Rift
+
+- Rift runs begin at depth 1 in The Veil’s Heart and use the selected character.
+- Defeating the floor Boss advances the run to a newly seeded route at the next depth.
+- Enemies gain +16% maximum health and +7.5% attack per depth after depth 1, with a gradual armor increase.
+- Rift item level rises by one every two depths, up to item level 12; Tier 6 and Tier 7 affixes enter the drop pool at item levels 8 and 10.
+- XP increases by 5% per depth, capped at 3×. Veil Shards and Gold rewards increase by 6% per depth, capped at 2.5×.
+- Boss clears restore 30% maximum health, clear status effects and establish a new depth checkpoint.
+- The best depth reached is stored in the persistent meta profile. The Rift can continue indefinitely; no fourth campaign biome is implied.
+
+## Persistent progression
 
 - **Veil Shards:** awarded once when each room is cleared; persist after defeat.
 - **Permanent rites:** Rootbound Vitality, Tempered Force, Ancient Ward, Veilbound Cache and Wayfarer's Harness.
 - **Relic Vault:** holds up to 36 secured items across expeditions.
 - **Prepared Relics:** prepare up to three Vault items for the next run.
 - **Secure:** protect limited backpack items after an encounter is over.
-- **Gold:** temporary run currency, now spent at the Rest-room merchant.
+- **Gold:** temporary run currency, spent at the Rest-room merchant.
 - **XP:** current-run levels reset on defeat; permanent Sanctum upgrades remain.
 
-All three current biomes are playable. Iron Highlands unlocks after the Verdant Verge boss; Drowned Hollows unlocks after the Iron Highlands boss.
-
-See [`docs/PHASE_6_WORLD_EXPANSION.md`](docs/PHASE_6_WORLD_EXPANSION.md), [`docs/STABILIZATION_PHASE_5_5.md`](docs/STABILIZATION_PHASE_5_5.md), [`docs/META_PROGRESSION.md`](docs/META_PROGRESSION.md), and [`docs/ROADMAP.md`](docs/ROADMAP.md).
-
-## Requirements
-
-- Node.js 20.19 or newer
-- npm
-
 ## Run locally
+
+Requirements: Node.js 20.19 or newer and npm.
 
 ```powershell
 npm install
@@ -58,12 +73,13 @@ npm run verify
 
 ## Validation status for this delivered snapshot
 
-- Strict TypeScript check for application source: passed.
-- Strict TypeScript check for the project test sources: passed using a temporary Vitest declaration shim; this checks types, not test execution.
-- Targeted Node runtime integration harness: **1,520 assertions passed**, including deterministic maps and spawn-path connectivity for 100 seeds in each new biome, biome-specific item/affix constraints, live sequential Boss unlocks and terrain hazards.
-- Static HTML ID integrity: 101 IDs, no duplicates; 95 fixed `GameApp` references resolve.
-- Asset integrity: 37 static asset references resolve; the one interpolated skill-icon path resolves to the five-file skill-icon catalog.
-- A full `npm run verify` could not complete: `npm ci` timed out and left an incomplete `node_modules`; the subsequent `typecheck` stopped with missing Chai/Node type packages (TS2688), so official Vitest, Vite production build and browser gameplay checks did not run. Run `npm install` then `npm run verify` locally before pushing to GitHub.
+- Strict TypeScript check for application source: passed with the globally installed TypeScript compiler, excluding test files and the Vite entry that requires Vite's `import.meta` transform.
+- Strict TypeScript check for project test sources: passed with a temporary Vitest declaration shim; this checks test types, not test execution.
+- Targeted Node runtime integration harness: **1,706 assertions passed**, including 150 deterministic map samples across the final biomes, spawn-area walkability, path connectivity, final-frontier item generation/validation, sequential boss unlocks, final-boss endgame unlock, Endless Rift depth transition, scaled enemy stats and checkpoint retry.
+- Static HTML ID integrity: 102 unique IDs; no missing fixed DOM references.
+- Biome menu: all six biome selection buttons and the locked-until-unlocked state are present; Endless Rift control is present and hidden until unlocked.
+- Static local asset references: verified; one dynamic skill-icon template resolves to the existing skill icon catalog.
+- `npm ci` timed out in this environment, so official Vitest, Vite production build and browser gameplay checks could not be run. Run `npm install` then `npm run verify` locally before pushing to GitHub.
 
 ## Controls
 
@@ -80,16 +96,16 @@ npm run verify
 ## Project structure
 
 ```text
-public/assets/       Character portraits, VFX and skill icons
+public/assets/       Character portraits, biome textures, VFX and skill icons
 src/audio/           Procedural Web Audio SFX
 src/core/            Shared types and seeded RNG
 src/data/            Character, enemy, item, status and biome definitions
-src/engine/          Movement, action combat, effects, items and room generation
-src/meta/            Persistent Sanctum progression
+src/engine/          Movement, action combat, effects, items, maps and room generation
+src/meta/            Persistent Sanctum profile and endgame unlocks
 src/progression/     Run XP and level progression
 src/render/          Canvas renderer and camera
 src/save/            IndexedDB/localStorage save and serialized save queue
-src/store/           Game state and gameplay actions
+src/store/           Game state, campaign and Endless Rift actions
 src/ui/views/        Inventory, Sanctum and HUD view modules
 docs/                Design notes, changelog, asset notes and roadmap
 ```

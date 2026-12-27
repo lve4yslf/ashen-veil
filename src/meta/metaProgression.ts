@@ -1,4 +1,5 @@
 import type { ItemInstance } from '../core/types';
+import { BIOME_DEFINITIONS, FINAL_BIOME_INDEX } from '../data/biomes';
 import { isValidItemInstance } from '../data/itemValidation';
 
 export type MetaUpgradeId = 'vitality' | 'force' | 'ward' | 'secure' | 'pack';
@@ -6,8 +7,10 @@ export type MetaUpgradeId = 'vitality' | 'force' | 'ward' | 'secure' | 'pack';
 export interface MetaProgression {
   readonly version: 1;
   readonly shards: number;
-  /** Added in Phase 6. Missing on Phase 5.5/0.7.0 profiles means only Biome I is unlocked. */
+  /** Optional for legacy profiles; missing unlock data means only Biome I is unlocked. */
   readonly unlockedBiomeIndices?: readonly number[];
+  readonly endgameUnlocked?: boolean;
+  readonly bestRiftDepth?: number;
   readonly upgrades: Readonly<Record<MetaUpgradeId, number>>;
   readonly stash: readonly ItemInstance[];
   readonly preparedItems: readonly ItemInstance[];
@@ -44,6 +47,8 @@ export function createDefaultMeta(): MetaProgression {
     version: 1,
     shards: 0,
     unlockedBiomeIndices: [1],
+    endgameUnlocked: false,
+    bestRiftDepth: 0,
     upgrades: { vitality: 0, force: 0, ward: 0, secure: 0, pack: 0 },
     stash: [],
     preparedItems: [],
@@ -92,11 +97,15 @@ export function isValidMetaProgression(value: unknown): value is MetaProgression
   if (meta.version !== 1 || !finiteNonNegative(meta.shards) || !meta.upgrades || typeof meta.upgrades !== 'object') return false;
   const ids: MetaUpgradeId[] = ['vitality', 'force', 'ward', 'secure', 'pack'];
   if (!ids.every((id) => finiteNonNegative(meta.upgrades?.[id]) && Number.isInteger(meta.upgrades?.[id]) && meta.upgrades![id] <= getMetaUpgrade(id).maxLevel)) return false;
-  if (meta.unlockedBiomeIndices !== undefined && (!Array.isArray(meta.unlockedBiomeIndices) || meta.unlockedBiomeIndices.length < 1 || meta.unlockedBiomeIndices.length > 3 || !meta.unlockedBiomeIndices.every((index) => finiteNonNegative(index) && Number.isInteger(index) && index >= 1 && index <= 3) || !meta.unlockedBiomeIndices.includes(1))) return false;
+  if (meta.unlockedBiomeIndices !== undefined && (!Array.isArray(meta.unlockedBiomeIndices) || meta.unlockedBiomeIndices.length < 1 || meta.unlockedBiomeIndices.length > BIOME_DEFINITIONS.length || !meta.unlockedBiomeIndices.every((index) => finiteNonNegative(index) && Number.isInteger(index) && index >= 1 && index <= FINAL_BIOME_INDEX) || !meta.unlockedBiomeIndices.includes(1))) return false;
   if (!Array.isArray(meta.stash) || meta.stash.length > STASH_CAPACITY || !meta.stash.every(isValidItemInstance)) return false;
   if (!Array.isArray(meta.preparedItems) || meta.preparedItems.length > PREPARED_CAPACITY || !meta.preparedItems.every(isValidItemInstance)) return false;
   const allIds = [...meta.stash, ...meta.preparedItems].map((item) => item.uid);
   if (new Set(allIds).size !== allIds.length) return false;
+  if (meta.endgameUnlocked !== undefined && typeof meta.endgameUnlocked !== 'boolean') return false;
+  if (meta.bestRiftDepth !== undefined && (!finiteNonNegative(meta.bestRiftDepth) || !Number.isInteger(meta.bestRiftDepth))) return false;
+  if ((meta.bestRiftDepth ?? 0) > 0 && meta.endgameUnlocked !== true) return false;
+  if (meta.endgameUnlocked === true && !(meta.unlockedBiomeIndices ?? []).includes(FINAL_BIOME_INDEX)) return false;
   return finiteNonNegative(meta.totalRuns) && Number.isInteger(meta.totalRuns) &&
     finiteNonNegative(meta.totalRoomsCleared) && Number.isInteger(meta.totalRoomsCleared) &&
     finiteNonNegative(meta.totalBossesDefeated) && Number.isInteger(meta.totalBossesDefeated) &&
@@ -106,7 +115,12 @@ export function isValidMetaProgression(value: unknown): value is MetaProgression
 export function normalizeMetaProgression(value: unknown): MetaProgression {
   if (isValidMetaProgression(value)) {
     const cloned = structuredClone(value);
-    return { ...cloned, unlockedBiomeIndices: [...new Set([1, ...(cloned.unlockedBiomeIndices ?? [])])].sort((a, b) => a - b) };
+    return {
+      ...cloned,
+      unlockedBiomeIndices: [...new Set([1, ...(cloned.unlockedBiomeIndices ?? [])])].sort((a, b) => a - b),
+      endgameUnlocked: cloned.endgameUnlocked ?? false,
+      bestRiftDepth: cloned.bestRiftDepth ?? 0,
+    };
   }
   return createDefaultMeta();
 }
@@ -116,7 +130,8 @@ export function isBiomeUnlocked(meta: Readonly<MetaProgression>, biomeIndex: num
 }
 
 export function unlockNextBiome(meta: Readonly<MetaProgression>, clearedBiomeIndex: number): MetaProgression {
+  if (clearedBiomeIndex >= FINAL_BIOME_INDEX) return { ...meta, endgameUnlocked: true };
   const nextIndex = clearedBiomeIndex + 1;
-  if (nextIndex > 3 || isBiomeUnlocked(meta, nextIndex)) return { ...meta };
+  if (nextIndex > BIOME_DEFINITIONS.length || isBiomeUnlocked(meta, nextIndex)) return { ...meta };
   return { ...meta, unlockedBiomeIndices: [...new Set([1, ...(meta.unlockedBiomeIndices ?? []), nextIndex])].sort((a, b) => a - b) };
 }

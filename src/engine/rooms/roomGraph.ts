@@ -1,5 +1,6 @@
 import { SeededRng } from '../../core/rng';
 import type { RoomNode, RoomType } from '../../core/types';
+import { getBiomeDefinition } from '../../data/biomes';
 
 export function generateRoomGraph(seed: number): RoomNode[] {
   const rng = new SeededRng(seed ^ 0x7a31c9d5);
@@ -67,9 +68,8 @@ export function getAvailableRooms(rooms: readonly RoomNode[], currentRoomId: str
 }
 
 export function roomLabel(type: RoomType, biomeIndex = 1): string {
-  if (type === 'boss') return biomeIndex === 2 ? 'Iron Colossus' : biomeIndex === 3 ? 'Bell Below' : 'Hollow Warden';
-  if (type === 'rest') return biomeIndex === 2 ? 'Forge Camp' : biomeIndex === 3 ? 'Dry Belfry' : 'Rest';
-  if (type === 'start') return biomeIndex === 2 ? 'Highland Gate' : biomeIndex === 3 ? 'Flooded Steps' : 'Sanctuary';
-  const labels: Record<RoomType, string> = { start: 'Sanctuary', combat: biomeIndex === 2 ? 'Raiders' : biomeIndex === 3 ? 'Drowned' : 'Hunt', elite: biomeIndex === 2 ? 'Iron Elite' : biomeIndex === 3 ? 'Dredger' : 'Elite', treasure: 'Treasure', event: 'Fateful Choice', rest: 'Rest', boss: 'Warden' };
+  const configured = getBiomeDefinition(biomeIndex).roomLabels[type];
+  if (configured) return configured;
+  const labels: Record<RoomType, string> = { start: 'Sanctuary', combat: 'Hunt', elite: 'Elite', treasure: 'Treasure', event: 'Fateful Choice', rest: 'Rest', boss: 'Boss' };
   return labels[type];
 }

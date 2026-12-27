@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SeededRng } from '../../core/rng';
-import { rollItem, rollRoomRewards } from './itemGenerator';
 import { AFFIXES, BASE_ITEMS } from '../../data/items';
+import { rollItem, rollRoomRewards } from './itemGenerator';
 
 describe('item generation', () => {
   it('rolls rarity affix counts independently from curse state', () => {
@@ -79,5 +79,29 @@ describe('biome item pools', () => {
     const drops = Array.from({ length: 80 }, (_, seed) => rollRoomRewards(new SeededRng(seed + 900), 'boss', 'boss', 4, 3)).flat();
     expect(drops.every((item) => item.itemLevel >= 4)).toBe(true);
     expect(drops.some((item) => item.affixIds.some((id) => AFFIXES.find((affix) => affix.id === id)?.tier === 3))).toBe(true);
+  });
+});
+
+
+describe('final frontier item pools', () => {
+  it('rolls biome-appropriate bases and permits Tier 4/5 affixes at the required item levels', () => {
+    for (const biomeIndex of [4, 5, 6]) {
+      const level = biomeIndex;
+      const rng = new SeededRng(9100 + biomeIndex);
+      const seen = new Set<string>();
+      for (let index = 0; index < 180; index += 1) {
+        const item = rollItem(rng, level, 'legendary', 0, biomeIndex);
+        const base = BASE_ITEMS[item.baseId]!;
+        expect(base.minBiome).toBeLessThanOrEqual(biomeIndex);
+        expect(base.maxBiome).toBeGreaterThanOrEqual(biomeIndex);
+        expect(item.itemLevel).toBe(level);
+        seen.add(item.baseId);
+      }
+      expect(seen.size).toBeGreaterThan(1);
+    }
+    expect(AFFIXES.some((affix) => affix.tier === 4 && affix.minItemLevel === 5)).toBe(true);
+    expect(AFFIXES.some((affix) => affix.tier === 5 && affix.minItemLevel === 6)).toBe(true);
+    expect(AFFIXES.some((affix) => affix.tier === 6 && affix.minItemLevel === 8)).toBe(true);
+    expect(AFFIXES.some((affix) => affix.tier === 7 && affix.minItemLevel === 10)).toBe(true);
   });
 });

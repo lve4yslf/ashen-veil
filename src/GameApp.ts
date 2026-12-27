@@ -142,6 +142,7 @@ export class GameApp {
   private lastPromptText = '';
   private lastToast = '';
   private lastRunMessage = '';
+  private lastMetaMenuSignature = '';
   private toastTimer = 0;
   private destroyed = false;
 
@@ -197,6 +198,7 @@ export class GameApp {
     getElement<HTMLButtonElement>('map-button').addEventListener('click', () => this.toggleMap());
     getElement<HTMLButtonElement>('inventory-button').addEventListener('click', () => this.toggleInventory());
     getElement<HTMLButtonElement>('new-run-button').addEventListener('click', () => this.startNewRun());
+    getElement<HTMLButtonElement>('endless-rift-button').addEventListener('click', () => this.startEndlessRift());
     getElement<HTMLButtonElement>('hub-button').addEventListener('click', () => this.openHub());
     getElement<HTMLButtonElement>('hub-close').addEventListener('click', () => this.closeHub());
     document.querySelectorAll<HTMLButtonElement>('[data-character-select]').forEach((button) => {
@@ -317,6 +319,18 @@ export class GameApp {
     this.canContinue = true;
     getElement<HTMLElement>('main-menu').classList.add('hidden');
     this.showToast(`A new path opens in ${getBiomeDefinition(this.selectedBiomeIndex).name}.`);
+    this.syncPaused();
+  }
+
+  private startEndlessRift(): void {
+    if (!this.persistenceReady || !this.store.getMeta().endgameUnlocked) return;
+    if (this.canContinue && !window.confirm('Enter the Endless Rift? Your current local expedition will be replaced.')) return;
+    this.closeAllPanels(); this.menuOpen = false; this.playing = true; this.resetActionState();
+    this.store.newRiftRun(createRandomSeed(), this.selectedCharacterId);
+    this.lastLevel = this.store.getState().player.level;
+    this.canContinue = true;
+    getElement<HTMLElement>('main-menu').classList.add('hidden');
+    this.showToast('The Endless Rift opens at Depth 1. Each fallen sovereign reveals another fracture.');
     this.syncPaused();
   }
 
@@ -469,15 +483,18 @@ export class GameApp {
 
   private updateBiomeSelection(): void {
     const biome = getBiomeDefinition(this.selectedBiomeIndex);
+    const meta = this.store.getMeta();
     document.querySelectorAll<HTMLButtonElement>('[data-biome-select]').forEach((button) => {
       const index = Number(button.dataset.biomeSelect);
+      let definition: ReturnType<typeof getBiomeDefinition> | null = null;
+      try { definition = getBiomeDefinition(index); } catch { return; }
       const selected = index === this.selectedBiomeIndex;
-      const unlocked = isBiomeUnlocked(this.store.getMeta(), index);
+      const unlocked = isBiomeUnlocked(meta, index);
       button.disabled = !unlocked;
       button.classList.toggle('selected', selected);
       button.classList.toggle('biome-locked', !unlocked);
       button.setAttribute('aria-pressed', String(selected));
-      button.setAttribute('aria-label', `${getBiomeDefinition(index).name}${unlocked ? '' : ', locked. Defeat the previous biome boss.'}`);
+      button.setAttribute('aria-label', `${definition.name}${unlocked ? '' : `, locked. Defeat ${getBiomeDefinition(index - 1).name}'s boss.`}`);
       const stateLabel = button.querySelector<HTMLElement>('[data-biome-state]');
       if (stateLabel) stateLabel.textContent = unlocked ? (selected ? 'SELECTED' : 'UNLOCKED') : 'LOCKED · BOSS GATE';
     });
@@ -487,6 +504,14 @@ export class GameApp {
     if (menuName) menuName.textContent = biome.name.toUpperCase();
     const start = document.getElementById('new-run-button');
     if (start) start.innerHTML = `BEGIN AS ${escapeHtml(getCharacterDefinition(this.selectedCharacterId).name.toUpperCase())}<small>ENTER ${escapeHtml(biome.name.toUpperCase())}</small>`;
+    const riftButton = document.getElementById('endless-rift-button') as HTMLButtonElement | null;
+    if (riftButton) {
+      const unlocked = meta.endgameUnlocked === true;
+      riftButton.classList.toggle('hidden', !unlocked);
+      riftButton.disabled = !unlocked;
+      const best = meta.bestRiftDepth ?? 0;
+      riftButton.innerHTML = `ENTER THE ENDLESS RIFT<small>${best > 0 ? `BEST DEPTH ${best} · ` : ''}ENDLESS ENDGAME EXPEDITION</small>`;
+    }
   }
 
   private closeAllPanels(): void {
@@ -713,6 +738,9 @@ export class GameApp {
 
   private updateInterface(state: Readonly<GameState>): void {
     this.applyHudVisibility();
+    const menuMeta = this.store.getMeta();
+    const menuSignature = `${(menuMeta.unlockedBiomeIndices ?? [1]).join(',')}|${menuMeta.endgameUnlocked === true}|${menuMeta.bestRiftDepth ?? 0}`;
+    if (menuSignature !== this.lastMetaMenuSignature) { this.lastMetaMenuSignature = menuSignature; this.updateBiomeSelection(); }
     getElement<HTMLElement>('world-tools').classList.toggle('hidden', !this.playing);
     const healthRatio = Math.max(0, state.player.hp / state.player.maxHp);
     const healthBar = getElement<HTMLElement>('hud-health-fill');
@@ -837,7 +865,7 @@ export class GameApp {
     if (mapHeading) mapHeading.textContent = biome.name;
     const mapPanel = getElement<HTMLElement>('map-overlay').querySelector<HTMLElement>('.map-panel');
     if (mapPanel) mapPanel.dataset.biome = biome.id;
-    if (mapEyebrow) mapEyebrow.textContent = `BIOME ${String(biome.index).padStart(2, '0')} / ROUTE CHART` ;
+    if (mapEyebrow) mapEyebrow.textContent = state.run.mode === 'rift' ? `BIOME ${String(biome.index).padStart(2, '0')} / RIFT DEPTH ${String(state.run.riftDepth ?? 1).padStart(2, '0')}` : `BIOME ${String(biome.index).padStart(2, '0')} / ROUTE CHART` ;
     if (mapCopy) mapCopy.textContent = biome.description;
     const board = getElement<HTMLElement>('route-board');
     const current = state.run.rooms.find((room) => room.id === state.run.currentRoomId);
@@ -896,8 +924,9 @@ export class GameApp {
 
   private renderRewards(state: Readonly<GameState>): void {
     const room = state.run.rooms.find((candidate) => candidate.id === state.run.currentRoomId);
-    const bossTitle = state.run.biomeIndex === 2 ? 'The Colossus’s Spoils' : state.run.biomeIndex === 3 ? 'The Bell’s Remains' : 'The Warden’s Spoils';
-    getElement<HTMLElement>('reward-title').textContent = room?.type === 'treasure' ? (state.run.biomeIndex === 2 ? 'A Cache in the Forge' : state.run.biomeIndex === 3 ? 'A Cache Beneath the Silt' : 'A Cache Beneath the Roots') : room?.type === 'boss' ? bossTitle : 'Relics Recovered';
+    const biome = getBiomeDefinition(state.run.biomeIndex);
+    const riftSpoils = state.run.mode === 'rift' && room?.type === 'start' && state.run.pendingLoot.length > 0;
+    getElement<HTMLElement>('reward-title').textContent = riftSpoils ? `Rift Depth ${Math.max(1, (state.run.riftDepth ?? 1) - 1)} · Sovereign Spoils` : room?.type === 'treasure' ? biome.treasureTitle : room?.type === 'boss' ? biome.bossRewardTitle : 'Relics Recovered';
     getElement<HTMLElement>('reward-copy').textContent = state.run.inventory.length >= state.run.inventoryCapacity ? 'Your pack is full. Make room before claiming a relic.' : 'Choose what to carry onward.';
     const list = getElement<HTMLElement>('reward-list');
     list.innerHTML = state.run.pendingLoot.map((item) => {
@@ -919,10 +948,10 @@ export class GameApp {
     const actions = getElement<HTMLElement>('room-choice-actions');
     if (room.type === 'rest') {
       const biome = getBiomeDefinition(state.run.biomeIndex);
-      const restName = state.run.biomeIndex === 2 ? 'REST BY THE FORGE' : state.run.biomeIndex === 3 ? 'REST AT THE DRY BELFRY' : 'REST BENEATH THE BOUGHS';
+      const restName = biome.restAction;
       const restRelicNote = `Purchase a guaranteed Rare relic · Item Level ${biome.minimumItemLevel}+.`;
       getElement<HTMLElement>('choice-eyebrow').textContent = `${biome.name.toUpperCase()} / SAFE PASSAGE`;
-      getElement<HTMLElement>('choice-title').textContent = state.run.biomeIndex === 2 ? 'The Forge Camp' : state.run.biomeIndex === 3 ? 'The Dry Belfry' : 'A Place to Breathe';
+      getElement<HTMLElement>('choice-title').textContent = biome.restTitle;
       getElement<HTMLElement>('choice-copy').textContent = `You have ${state.player.hp} of ${state.player.maxHp} vitality and ${state.run.gold} gold. Rest or trade with the wandering merchant.`;
       const canAfford = state.run.gold >= 55;
       const packFull = state.run.inventory.length >= state.run.inventoryCapacity;
@@ -937,9 +966,10 @@ export class GameApp {
       });
     } else {
       getElement<HTMLElement>('choice-eyebrow').textContent = `${getBiomeDefinition(state.run.biomeIndex).name.toUpperCase()} / A FATEFUL CHOICE`;
-      getElement<HTMLElement>('choice-title').textContent = state.run.biomeIndex === 2 ? 'The Furnace Bargain' : state.run.biomeIndex === 3 ? 'The Bell’s Promise' : 'The Briar’s Bargain';
-      getElement<HTMLElement>('choice-copy').textContent = state.run.biomeIndex === 2 ? 'A coal-lit voice offers strength in exchange for a price.' : state.run.biomeIndex === 3 ? 'Something beneath the water offers a gift that should remain buried.' : 'A voice stirs beneath the stones. Every gift asks something in return.';
-      const blessingLabel = state.run.biomeIndex === 2 ? 'ACCEPT THE FORGE EMBER' : state.run.biomeIndex === 3 ? 'ACCEPT THE BELL’S MERCY' : 'ACCEPT THE MOSS BLESSING';
+      const biome = getBiomeDefinition(state.run.biomeIndex);
+      getElement<HTMLElement>('choice-title').textContent = biome.eventTitle;
+      getElement<HTMLElement>('choice-copy').textContent = biome.eventCopy;
+      const blessingLabel = biome.blessingLabel;
       actions.innerHTML = `<button class="choice-button" data-event="blood-price"><span><strong>PAY IN BLOOD</strong><small>Lose 15 vitality to gain 30 gold.</small></span><b>＋30 G</b></button><button class="choice-button" data-event="moss-blessing"><span><strong>${blessingLabel}</strong><small>Recover 22 vitality and offer up to 10 gold.</small></span><b>✚ 22</b></button><button class="choice-button" data-event="ancient-cache"><span><strong>ASK FOR A SEALED RELIC</strong><small>Receive an uncommon item and let the old bargain close.</small></span><b>◇</b></button>`;
       actions.querySelectorAll<HTMLButtonElement>('[data-event]').forEach((button) => button.addEventListener('click', () => { this.closeModal('room-choice-overlay'); this.store.resolveEvent(button.dataset.event as EventChoice); }));
     }
@@ -954,6 +984,7 @@ export class GameApp {
     getElement<HTMLElement>('victory-overlay').querySelector<HTMLElement>('p')!.textContent = `${biome.subtitle}. The path has quieted, and the Sanctum remembers your victory.`;
     const nextBiome = BIOME_DEFINITIONS.find((entry) => entry.index === biome.index + 1);
     if (nextBiome) getElement<HTMLElement>('victory-overlay').querySelector<HTMLElement>('p')!.textContent += ` ${nextBiome.name} is now open in the expedition selection.`;
+    if (this.store.getMeta().endgameUnlocked) getElement<HTMLElement>('victory-overlay').querySelector<HTMLElement>('p')!.textContent += ' The Endless Rift is now open from the title screen.';
     getElement<HTMLElement>('victory-stats').innerHTML = `<span>${state.run.kills} FOES DEFEATED</span><span>${state.run.gold} GOLD</span><span>${state.run.xp} XP</span><span>LEVEL ${state.player.level}</span><span>${this.store.getMeta().shards} VEIL SHARDS</span>`;
   }
 

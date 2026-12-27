@@ -428,3 +428,19 @@ body { font-family: var(--serif); }
 .biome-card[data-biome-select="3"] { background-image: linear-gradient(145deg,rgba(20,37,42,.93),rgba(7,17,22,.97)),url('/assets/biomes/drowned-hollows/drowned-floor.webp'); background-position:center,right bottom; background-size:auto,76px 76px; background-repeat:no-repeat; }
 .biome-card[data-biome-select="2"].selected { border-color:#c18d62; box-shadow:inset 0 0 0 1px rgba(205,154,105,.14),0 0 18px rgba(178,112,62,.1); }
 .biome-card[data-biome-select="3"].selected { border-color:#78a9a5; box-shadow:inset 0 0 0 1px rgba(135,187,180,.14),0 0 18px rgba(82,147,145,.1); }
+
+/* Phase 7 — final frontiers and endgame unlock. */
+.biome-card-mark.ember { color:#e58d55; border-color:rgba(207,105,55,.5); }
+.biome-card-mark.astral { color:#b8aaff; border-color:rgba(150,133,220,.5); }
+.biome-card-mark.veil { color:#d0a8e5; border-color:rgba(178,126,212,.5); }
+.biome-card[data-biome-select="4"] { background-image:linear-gradient(145deg,rgba(52,28,22,.94),rgba(16,9,9,.97)),url('/assets/biomes/ember-crucible/ember-crack.webp'); background-position:center,right bottom; background-size:auto,76px 76px; background-repeat:no-repeat; }
+.biome-card[data-biome-select="5"] { background-image:linear-gradient(145deg,rgba(28,28,52,.94),rgba(10,8,21,.97)),url('/assets/biomes/shattered-firmament/rift.webp'); background-position:center,right bottom; background-size:auto,76px 76px; background-repeat:no-repeat; }
+.biome-card[data-biome-select="6"] { background-image:linear-gradient(145deg,rgba(39,25,49,.94),rgba(12,8,21,.97)),url('/assets/biomes/veils-heart/sigil.webp'); background-position:center,right bottom; background-size:auto,76px 76px; background-repeat:no-repeat; }
+.biome-card[data-biome-select="4"].selected { border-color:#d9794e; box-shadow:inset 0 0 0 1px rgba(234,139,86,.16),0 0 18px rgba(205,93,45,.12); }
+.biome-card[data-biome-select="5"].selected { border-color:#a89be6; box-shadow:inset 0 0 0 1px rgba(177,162,240,.16),0 0 18px rgba(126,105,205,.13); }
+.biome-card[data-biome-select="6"].selected { border-color:#c49bdd; box-shadow:inset 0 0 0 1px rgba(197,155,225,.16),0 0 18px rgba(154,102,187,.13); }
+.map-panel[data-biome="ember-crucible"] { border-color:rgba(213,105,62,.5); }
+.map-panel[data-biome="shattered-firmament"] { border-color:rgba(143,129,220,.5); }
+.map-panel[data-biome="veils-heart"] { border-color:rgba(178,128,203,.55); }
+#endless-rift-button { border-color:rgba(175,132,211,.55); color:#e1c7f2; background:linear-gradient(135deg,rgba(68,43,83,.8),rgba(23,14,36,.96)); }
+#endless-rift-button:hover:not(:disabled) { border-color:#d3a9ef; box-shadow:0 0 22px rgba(166,115,205,.18); }

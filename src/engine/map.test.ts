@@ -46,7 +46,7 @@ describe('biome map generation', () => {
   });
 
   it('keeps all player and enemy staging areas walkable in the expanded biomes', () => {
-    for (const biomeIndex of [2, 3]) {
+    for (const biomeIndex of [2, 3, 4, 5, 6]) {
       const map = createDemoMap(711 + biomeIndex, biomeIndex);
       const staging = [
         { x: map.width * map.tileSize / 2, y: map.height * map.tileSize / 2 },
@@ -57,14 +57,30 @@ describe('biome map generation', () => {
     }
   });
 
-  it('blocks deep water and shale while allowing shallow water and slows bog terrain', () => {
+  it('blocks deep water, magma and void while slowing unstable terrain', () => {
     expect(isWalkable('deep-water')).toBe(false);
     expect(isWalkable('shale')).toBe(false);
     expect(isWalkable('shallow-water')).toBe(true);
+    expect(isWalkable('lava')).toBe(false);
+    expect(isWalkable('void')).toBe(false);
+    expect(isWalkable('null')).toBe(false);
     expect(getTerrainSpeedMultiplier('bog')).toBeLessThan(getTerrainSpeedMultiplier('floor'));
+    expect(getTerrainSpeedMultiplier('ash')).toBeLessThan(getTerrainSpeedMultiplier('floor'));
+    expect(getTerrainSpeedMultiplier('corrupt')).toBeLessThan(getTerrainSpeedMultiplier('floor'));
   });
 });
 
+
+describe('final frontier maps', () => {
+  it('generates deterministic maps with distinct Ember, Astral and Veil tile families', () => {
+    const emberA = createDemoMap(16004, 4); const emberB = createDemoMap(16004, 4);
+    const astral = createDemoMap(16005, 5); const veil = createDemoMap(16006, 6);
+    expect(emberA.tiles).toEqual(emberB.tiles);
+    expect(emberA.biomeId).toBe('ember-crucible'); expect(emberA.tiles).toContain('ember-crack');
+    expect(astral.biomeId).toBe('shattered-firmament'); expect(astral.tiles).toContain('rift');
+    expect(veil.biomeId).toBe('veils-heart'); expect(veil.tiles).toContain('corrupt');
+  });
+});
 
 describe('expanded map connectivity', () => {
   const hasWalkableRoute = (map: ReturnType<typeof createDemoMap>, target: { x: number; y: number }): boolean => {
@@ -84,7 +100,7 @@ describe('expanded map connectivity', () => {
 
   it('keeps paths from player spawn to both encounter staging areas over a seed sample', () => {
     for (let seed = 1; seed <= 25; seed += 1) {
-      for (const biomeIndex of [2, 3]) {
+      for (const biomeIndex of [2, 3, 4, 5, 6]) {
         const map = createDemoMap(seed, biomeIndex);
         expect(hasWalkableRoute(map, { x: 26, y: 10 })).toBe(true);
         expect(hasWalkableRoute(map, { x: 13, y: 18 })).toBe(true);

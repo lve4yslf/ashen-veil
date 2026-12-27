@@ -7,13 +7,14 @@ import { ENEMY_DEFINITIONS } from '../data/enemies';
 import { BASE_ITEMS, getEquipmentSlotForItem } from '../data/items';
 import { isValidItemInstance } from '../data/itemValidation';
 import { getItemStatMods } from '../engine/items/itemStats';
-import { BIOME_DEFINITIONS, getBiomeDefinition, STARTING_BIOME_INDEX } from '../data/biomes';
+import { BIOME_DEFINITIONS, FINAL_BIOME_INDEX, getBiomeDefinition, STARTING_BIOME_INDEX } from '../data/biomes';
 import { getLevelFromTotalXp } from '../progression/levelProgression';
 import { calculateDamage } from '../engine/combat/damageSystem';
 import { applyStatus, tickStatuses } from '../engine/combat/statusSystem';
 import { spreadPoisonOnDeath } from '../engine/combat/poisonSpread';
 import { createDemoMap, getTile } from '../engine/map';
 import { SeededRng, createRandomSeed } from '../core/rng';
+import { getRiftEnemyArmorBonus, getRiftEnemyAttackMultiplier, getRiftEnemyHealthMultiplier, getRiftItemLevel, getRiftRewardMultiplier, getRiftXpMultiplier } from '../engine/riftScaling';
 import { generateRoomGraph, getAvailableRooms, validateRoomGraph } from '../engine/rooms/roomGraph';
 import { rollItem, rollRoomRewards } from '../engine/items/itemGenerator';
 import { createDefaultMeta, getMetaInventoryCapacity, getMetaSecureSlots, getMetaStatBonuses, getMetaUpgrade, getMetaUpgradeCost, getMetaUpgradeLevel, normalizeMetaProgression, PREPARED_CAPACITY, STASH_CAPACITY, unlockNextBiome, isBiomeUnlocked, type MetaProgression, type MetaUpgradeId } from '../meta/metaProgression';
@@ -48,6 +49,18 @@ function createRoomEnemies(room: RoomNode, width: number, height: number, tileSi
   if (room.type === 'elite') return [buildEnemy(content.eliteEnemyId, `${room.id}-elite`, cx + 210, cy - 40)];
   if (room.type === 'boss') return [buildEnemy(content.bossEnemyId, `${room.id}-boss`, cx + 215, cy - 35)];
   return [];
+}
+
+function scaleEnemiesForRift(enemies: readonly Enemy[], depth: number): Enemy[] {
+  const tier = Math.max(1, Math.floor(depth));
+  if (tier <= 1) return [...enemies];
+  const healthMultiplier = getRiftEnemyHealthMultiplier(tier);
+  const attackMultiplier = getRiftEnemyAttackMultiplier(tier);
+  const armorBonus = getRiftEnemyArmorBonus(tier);
+  return enemies.map((enemy) => {
+    const maxHp = Math.round(enemy.maxHp * healthMultiplier);
+    return { ...enemy, maxHp, hp: maxHp, attack: Math.round(enemy.attack * attackMultiplier), armor: enemy.armor + armorBonus };
+  });
 }
 
 function allEquipmentItems(equipment: EquipmentState): ItemInstance[] {
@@ -111,7 +124,7 @@ export class GameStore {
   private state: GameState;
   private meta: MetaProgression = createDefaultMeta();
   private terrainHazardAccumulator = 0;
-  private terrainHazardKind: 'scorched' | 'bog' | null = null;
+  private terrainHazardKind: 'scorched' | 'bog' | 'ember-crack' | 'rift' | 'corrupt' | null = null;
   private readonly listeners = new Set<StoreListener>();
 
   constructor(seed: number) { this.state = createInitialState(seed); }
@@ -170,7 +183,21 @@ export class GameStore {
     const prepared = [...this.meta.preparedItems].slice(0, PREPARED_CAPACITY);
     this.meta = { ...this.meta, preparedItems: [], totalRuns: this.meta.totalRuns + 1 };
     const state = createInitialState(seed, characterId, this.meta, biomeIndex);
-    const run: RunState = { ...state.run, inventory: prepared.slice(0, state.run.inventoryCapacity), inventoryCapacity: getMetaInventoryCapacity(this.meta), securedThisRun: 0, lastMessage: prepared.length ? `${prepared.length} prepared relic${prepared.length === 1 ? '' : 's'} carried into the expedition.` : state.run.lastMessage };
+    const run: RunState = { ...state.run, mode: 'campaign', inventory: prepared.slice(0, state.run.inventoryCapacity), inventoryCapacity: getMetaInventoryCapacity(this.meta), securedThisRun: 0, lastMessage: prepared.length ? `${prepared.length} prepared relic${prepared.length === 1 ? '' : 's'} carried into the expedition.` : state.run.lastMessage };
+    this.commit({ ...state, run });
+  }
+
+  newRiftRun(seed = createRandomSeed(), characterId: CharacterId = DEFAULT_CHARACTER_ID): void {
+    if (!this.meta.endgameUnlocked || !isBiomeUnlocked(this.meta, FINAL_BIOME_INDEX)) throw new Error('The Endless Rift remains sealed. Defeat The Unwritten King first.');
+    const prepared = [...this.meta.preparedItems].slice(0, PREPARED_CAPACITY);
+    this.meta = { ...this.meta, preparedItems: [], totalRuns: this.meta.totalRuns + 1 };
+    const state = createInitialState(seed, characterId, this.meta, FINAL_BIOME_INDEX);
+    const run: RunState = {
+      ...state.run, mode: 'rift', riftDepth: 1,
+      biomeName: `${getBiomeDefinition(FINAL_BIOME_INDEX).name} · Rift Depth 1`,
+      inventory: prepared.slice(0, state.run.inventoryCapacity), inventoryCapacity: getMetaInventoryCapacity(this.meta), securedThisRun: 0,
+      lastMessage: prepared.length ? `The Endless Rift opens at Depth 1. ${prepared.length} prepared relic${prepared.length === 1 ? '' : 's'} carried into the fracture.` : 'The Endless Rift is open. Every depth remembers the last.',
+    };
     this.commit({ ...state, run });
   }
   setPaused(paused: boolean): void { this.commit({ ...this.state, paused }); }
@@ -237,7 +264,7 @@ export class GameStore {
     return { damage: guardedDamage, critical: damageResult.critical, position: this.state.player.position };
   }
 
-  tickTerrainHazard(deltaSeconds: number): { damage: number; tile: 'scorched' | 'bog' } | null {
+  tickTerrainHazard(deltaSeconds: number): { damage: number; tile: 'scorched' | 'bog' | 'ember-crack' | 'rift' | 'corrupt' } | null {
     const combat = this.state.combat;
     if (this.state.paused || !combat || combat.result || this.state.run.status !== 'active' || this.state.player.hp <= 0) {
       this.terrainHazardAccumulator = 0; this.terrainHazardKind = null; return null;
@@ -245,16 +272,16 @@ export class GameStore {
     const tileX = Math.floor(this.state.player.position.x / this.state.map.tileSize);
     const tileY = Math.floor(this.state.player.position.y / this.state.map.tileSize);
     const tile = getTile(this.state.map, tileX, tileY);
-    if (tile !== 'scorched' && tile !== 'bog') { this.terrainHazardAccumulator = 0; this.terrainHazardKind = null; return null; }
+    if (tile !== 'scorched' && tile !== 'bog' && tile !== 'ember-crack' && tile !== 'rift' && tile !== 'corrupt') { this.terrainHazardAccumulator = 0; this.terrainHazardKind = null; return null; }
     if (this.terrainHazardKind !== tile) { this.terrainHazardKind = tile; this.terrainHazardAccumulator = 0; }
     this.terrainHazardAccumulator += Math.max(0, Math.min(deltaSeconds, 0.05));
-    const interval = tile === 'scorched' ? 1.15 : 1.55;
+    const interval = tile === 'scorched' || tile === 'ember-crack' ? 1.15 : tile === 'rift' ? 1.25 : tile === 'corrupt' ? 1.45 : 1.55;
     if (this.terrainHazardAccumulator < interval) return null;
     this.terrainHazardAccumulator -= interval;
-    const damage = tile === 'scorched' ? 3 : 2;
+    const damage = tile === 'scorched' || tile === 'ember-crack' ? 4 : tile === 'rift' ? 4 : tile === 'corrupt' ? 3 : 2;
     const player = { ...this.state.player, hp: Math.max(0, this.state.player.hp - damage) };
     const nextCombat: CombatState = player.hp <= 0
-      ? { ...combat, result: 'defeat', log: [...combat.log, tile === 'scorched' ? 'The slag burns through your guard.' : 'The mire draws the last of your strength.'].slice(-8) }
+      ? { ...combat, result: 'defeat', log: [...combat.log, tile === 'scorched' || tile === 'ember-crack' ? 'The ground burns through your guard.' : tile === 'rift' ? 'The rift tears at your presence.' : tile === 'corrupt' ? 'The corruption seeps into your armour.' : 'The mire draws the last of your strength.'].slice(-8) }
       : combat;
     this.commit({ ...this.state, player, combat: nextCombat, paused: player.hp <= 0 });
     return { damage, tile };
@@ -346,8 +373,8 @@ export class GameStore {
       hp: p.maxHp, maxHp: p.maxHp, armor: p.armor, attack: p.attack, critChance: p.critChance, critMultiplier: p.critMultiplier,
     };
     const run: RunState = {
-      ...this.state.run, runId: `run-${seed.toString(16)}`, biomeIndex: biome.index, biomeName: biome.name, status: 'active', rooms, currentRoomId: 'start', inventory: [], equipment,
-      pendingLoot: [], gold: 0, xp: 0, kills: 0, checkpoint, inventoryCapacity: getMetaInventoryCapacity(this.meta), securedThisRun: 0, lastMessage: 'The path folds back to the biome checkpoint. Unsecured items have been lost.',
+      ...this.state.run, runId: `run-${seed.toString(16)}`, biomeIndex: biome.index, biomeName: this.state.run.mode === 'rift' ? `${biome.name} · Rift Depth ${this.state.run.riftDepth ?? 1}` : biome.name, status: 'active', rooms, currentRoomId: 'start', inventory: [], equipment,
+      pendingLoot: [], gold: 0, xp: 0, kills: 0, checkpoint, inventoryCapacity: getMetaInventoryCapacity(this.meta), securedThisRun: 0, lastMessage: this.state.run.mode === 'rift' ? `Rift Depth ${this.state.run.riftDepth ?? 1} collapsed. You returned to its checkpoint; unsecured relics were lost.` : 'The path folds back to the biome checkpoint. Unsecured items have been lost.',
     };
     const nextPlayer = withEquipmentStats(player, equipment, false, this.meta);
     this.commit({ paused: false, seed, rngState: seed, map, player: nextPlayer, enemies: [], combat: null, run });
@@ -367,18 +394,19 @@ export class GameStore {
     const map = createDemoMap(target.seed, this.state.run.biomeIndex);
     const rooms = this.state.run.rooms.map((room) => room.id === target.id ? { ...room, visited: true } : room);
     const run: RunState = { ...this.state.run, rooms, currentRoomId: target.id, pendingLoot: [], lastMessage: `Entered ${target.type.toUpperCase()} room.` };
-    const enemies = createRoomEnemies(target, map.width, map.height, map.tileSize, this.state.run.biomeIndex);
+    const baseEnemies = createRoomEnemies(target, map.width, map.height, map.tileSize, this.state.run.biomeIndex);
+    const enemies = this.state.run.mode === 'rift' ? scaleEnemiesForRift(baseEnemies, this.state.run.riftDepth ?? 1) : baseEnemies;
     const player = { ...this.state.player, position: { x: map.width * map.tileSize * 0.5, y: map.height * map.tileSize * 0.5 }, guarding: false, specialUsedThisRoom: false };
     let next: GameState = { ...this.state, map, player, enemies, combat: null, run, seed: target.seed, rngState: target.seed };
 
     if (target.type === 'treasure') {
       const rng = new SeededRng(target.seed);
-      const loot = rollRoomRewards(rng, 'treasure', undefined, getBiomeDefinition(this.state.run.biomeIndex).minimumItemLevel, this.state.run.biomeIndex);
-      next = { ...next, run: { ...run, pendingLoot: loot, lastMessage: this.state.run.biomeIndex === 2 ? 'An untouched cache lies beneath the forge slag.' : this.state.run.biomeIndex === 3 ? 'A sealed cache rests beneath the silt.' : 'An untouched cache rests beneath the roots.' }, rngState: rng.getState() };
+      const loot = rollRoomRewards(rng, 'treasure', undefined, this.getCurrentItemLevel('normal'), this.state.run.biomeIndex);
+      next = { ...next, run: { ...run, pendingLoot: loot, lastMessage: getBiomeDefinition(this.state.run.biomeIndex).treasureMessage }, rngState: rng.getState() };
     } else if (target.type === 'rest') {
       next = { ...next, run: { ...run, lastMessage: `A quiet refuge in ${getBiomeDefinition(this.state.run.biomeIndex).name}. Recover before the next passage.` } };
     } else if (target.type === 'event') {
-      next = { ...next, run: { ...run, lastMessage: this.state.run.biomeIndex === 2 ? 'A furnace whisper offers power at a cost.' : this.state.run.biomeIndex === 3 ? 'A drowned voice offers a bargain from below.' : 'A whisper rises from the old stones. Choose what you are willing to trade.' } };
+      next = { ...next, run: { ...run, lastMessage: getBiomeDefinition(this.state.run.biomeIndex).eventCopy } };
     }
     if (enemies.length === 0 && target.type !== 'treasure' && target.type !== 'rest' && target.type !== 'event') next = this.clearCurrentRoom(next);
     this.commit(next);
@@ -440,7 +468,7 @@ export class GameStore {
       player = { ...player, hp: Math.min(player.maxHp, player.hp + 22) };
       run = { ...run, gold: run.gold - offered, lastMessage: offered > 0 ? `A green light mends your wounds. ${offered} gold was offered.` : 'A green light mends your wounds.' };
     } else {
-      run = { ...run, pendingLoot: [...run.pendingLoot, rollItem(rng, Math.max(1, getBiomeDefinition(this.state.run.biomeIndex).minimumItemLevel), 'uncommon', 0, this.state.run.biomeIndex)], lastMessage: 'The old stones reveal a modest relic.' };
+      run = { ...run, pendingLoot: [...run.pendingLoot, rollItem(rng, this.getCurrentItemLevel('normal'), 'uncommon', 0, this.state.run.biomeIndex)], lastMessage: 'The old stones reveal a modest relic.' };
     }
     let next: GameState = { ...this.state, player, run, rngState: rng.getState() };
     if (choice !== 'ancient-cache') next = this.clearCurrentRoom(next);
@@ -459,7 +487,7 @@ export class GameStore {
     if (this.state.run.gold < 55) return { ok: false, message: 'You need 55 gold for the merchant relic.' };
     if (this.state.run.inventory.length >= this.state.run.inventoryCapacity) return { ok: false, message: 'Your pack is full. Make room before purchasing.' };
     const rng = new SeededRng(this.state.rngState);
-    const level = Math.max(2, getBiomeDefinition(this.state.run.biomeIndex).minimumItemLevel);
+    const level = Math.max(2, this.getCurrentItemLevel('normal'));
     const item = rollItem(rng, level, 'rare', 0.04, this.state.run.biomeIndex);
     const run = { ...this.state.run, gold: this.state.run.gold - 55, inventory: [...this.state.run.inventory, item], lastMessage: 'A rare relic was purchased from the wandering merchant.' };
     const next = this.clearCurrentRoom({ ...this.state, run, rngState: rng.getState() });
@@ -526,12 +554,17 @@ export class GameStore {
   }
 
   private getEnemyXpReward(tier: Enemy['tier']): number {
-    return getBiomeDefinition(this.state.run.biomeIndex).xpRewards[tier];
+    const base = getBiomeDefinition(this.state.run.biomeIndex).xpRewards[tier];
+    const depth = this.state.run.mode === 'rift' ? this.state.run.riftDepth ?? 1 : 1;
+    return Math.round(base * getRiftXpMultiplier(depth));
   }
 
   private getCurrentItemLevel(tier: Enemy['tier']): number {
     const biome = getBiomeDefinition(this.state.run.biomeIndex);
-    return tier === 'boss' ? biome.bossItemLevel : tier === 'elite' ? biome.eliteItemLevel : biome.minimumItemLevel;
+    const base = tier === 'boss' ? biome.bossItemLevel : tier === 'elite' ? biome.eliteItemLevel : biome.minimumItemLevel;
+    if (this.state.run.mode !== 'rift') return base;
+    const depth = this.state.run.riftDepth ?? 1;
+    return getRiftItemLevel(base, depth);
   }
 
   private currentRoom(): RoomNode { return this.currentRoomFrom(this.state); }
@@ -547,22 +580,48 @@ export class GameStore {
     const rooms = state.run.rooms.map((candidate) => candidate.id === room.id ? { ...candidate, cleared: true } : candidate);
     const biome = getBiomeDefinition(state.run.biomeIndex);
     const isBoss = room.type === 'boss';
-    const gainedShards = biome.rewards.shards[room.type];
-    const gainedGold = biome.rewards.gold[room.type];
+    const riftDepth = state.run.riftDepth ?? 1;
+    const rewardScale = state.run.mode === 'rift' ? getRiftRewardMultiplier(riftDepth) : 1;
+    const gainedShards = Math.round(biome.rewards.shards[room.type] * rewardScale);
+    const gainedGold = Math.round(biome.rewards.gold[room.type] * rewardScale);
     const previousUnlocks = this.meta.unlockedBiomeIndices ?? [1];
     this.meta = { ...this.meta, shards: this.meta.shards + gainedShards, totalRoomsCleared: this.meta.totalRoomsCleared + 1, totalBossesDefeated: this.meta.totalBossesDefeated + (isBoss ? 1 : 0) };
-    if (isBoss) this.meta = unlockNextBiome(this.meta, biome.index);
-    const nextBiome = isBoss ? BIOME_DEFINITIONS.find((candidate) => candidate.index === biome.index + 1) ?? null : null;
+    if (isBoss && state.run.mode !== 'rift') this.meta = unlockNextBiome(this.meta, biome.index);
+    const nextBiome = isBoss && biome.index < FINAL_BIOME_INDEX ? BIOME_DEFINITIONS.find((candidate) => candidate.index === biome.index + 1) ?? null : null;
     const unlockedNext = Boolean(nextBiome && !previousUnlocks.includes(nextBiome.index) && (this.meta.unlockedBiomeIndices ?? []).includes(nextBiome.index));
     const bossName = ENEMY_DEFINITIONS[biome.combatContent.bossEnemyId]?.name ?? 'The Warden';
+    const finalBossUnlock = isBoss && biome.index === FINAL_BIOME_INDEX && state.run.mode !== 'rift';
     const completionMessage = isBoss
-      ? `${bossName} has fallen. ${biome.name} is free.${unlockedNext ? ` ${nextBiome?.name} is now unlocked.` : ''}`
+      ? `${bossName} has fallen. ${biome.name} is free.${unlockedNext ? ` ${nextBiome?.name} is now unlocked.` : ''}${finalBossUnlock ? ' The Endless Rift is now open from the title screen.' : ''}`
       : `${room.type.toUpperCase()} room cleared. The way forward is open.`;
     const run: RunState = {
       ...state.run, rooms, status: isBoss ? 'victory' : state.run.status,
       gold: state.run.gold + gainedGold,
       lastMessage: `${completionMessage} +${gainedShards} Veil Shards.`,
     };
+
+    if (isBoss && state.run.mode === 'rift') {
+      const nextDepth = riftDepth + 1;
+      this.meta = { ...this.meta, bestRiftDepth: Math.max(this.meta.bestRiftDepth ?? 0, nextDepth) };
+      const seedRng = new SeededRng(state.rngState ^ (0x6d2b79f5 + nextDepth * 0x1f123bb5));
+      const nextSeed = (seedRng.next() * 0xffffffff) >>> 0;
+      const nextRooms = generateRoomGraph(nextSeed);
+      const nextMap = createDemoMap(nextRooms[0]?.seed ?? nextSeed, FINAL_BIOME_INDEX);
+      const center = { x: nextMap.width * nextMap.tileSize * 0.5, y: nextMap.height * nextMap.tileSize * 0.5 };
+      const nextPlayer: Player = {
+        ...state.player,
+        hp: Math.min(state.player.maxHp, state.player.hp + Math.ceil(state.player.maxHp * 0.3)),
+        statuses: [], guarding: false, position: center, resonance: 0, specialUsedThisRoom: false,
+      };
+      const checkpoint = makeCheckpoint(nextSeed, nextPlayer, state.run.equipment, FINAL_BIOME_INDEX);
+      const nextRun: RunState = {
+        ...run, status: 'active', mode: 'rift', riftDepth: nextDepth, biomeName: `${biome.name} · Rift Depth ${nextDepth}`,
+        rooms: nextRooms, currentRoomId: 'start', checkpoint,
+        lastMessage: `Rift Depth ${riftDepth} sealed. +${gainedShards} Veil Shards and +${gainedGold} Gold. Depth ${nextDepth} is opening. You recover 30% vitality.`,
+      };
+      return { ...state, seed: nextSeed, rngState: seedRng.getState(), map: nextMap, player: nextPlayer, enemies: [], combat: null, paused: false, run: nextRun };
+    }
+
     return { ...state, run };
   }
 
@@ -580,14 +639,14 @@ export function createInitialState(seed: number, characterId: CharacterId = DEFA
   if (!biome.combatContent) throw new Error(`Biome ${biome.name} has no combat content.`);
   const map = createDemoMap(start.seed, biomeIndex);
   const position = { x: map.width * map.tileSize * 0.5, y: map.height * map.tileSize * 0.5 };
-  const starterBaseId = biome.index === 2 ? 'basaltBreaker' : biome.index === 3 ? 'drownedEdge' : 'ironwoodBlade';
+  const starterBaseId = biome.index === 2 ? 'basaltBreaker' : biome.index === 3 ? 'drownedEdge' : biome.index === 4 ? 'cinderfang' : biome.index === 5 ? 'starforgedLance' : biome.index === 6 ? 'unmakingEdge' : 'ironwoodBlade';
   const starter: ItemInstance = { uid: `starter-${starterBaseId}`, baseId: starterBaseId, rarity: 'common', itemLevel: biome.minimumItemLevel, affixIds: [] };
   const equipment: EquipmentState = { ...EMPTY_EQUIPMENT, weapon: starter };
   const playerBase: Player = createCharacterPlayer(isCharacterId(characterId) ? characterId : DEFAULT_CHARACTER_ID, position);
   const player = withEquipmentStats(playerBase, equipment, false, meta);
   const checkpoint = makeCheckpoint(seed, player, equipment, biome.index);
   const run: RunState = {
-    runId: `run-${seed.toString(16)}`, biomeIndex: biome.index, biomeName: biome.name, status: 'active', rooms, currentRoomId: 'start',
+    runId: `run-${seed.toString(16)}`, mode: 'campaign', biomeIndex: biome.index, biomeName: biome.name, status: 'active', rooms, currentRoomId: 'start',
     inventory: [], equipment, pendingLoot: [], gold: 0, xp: 0, kills: 0, checkpoint, inventoryCapacity: getMetaInventoryCapacity(meta), securedThisRun: 0,
     lastMessage: `The paths of ${biome.name} stir. Choose a route from the map.`,
   };
@@ -605,10 +664,13 @@ export function isValidRunState(value: unknown): value is GameState {
   if ((player.characterId !== undefined && !isCharacterId(player.characterId)) || (player.resonance !== undefined && (!isFiniteNumber(player.resonance) || player.resonance < 0 || player.resonance > 100)) || (player.specialUsedThisRoom !== undefined && typeof player.specialUsedThisRoom !== 'boolean')) return false;
   if (!isFiniteNumber(state.map.width) || !isFiniteNumber(state.map.height) || !isFiniteNumber(state.map.tileSize) || !Array.isArray(state.map.tiles)) return false;
   if (state.map.width <= 0 || state.map.height <= 0 || state.map.tileSize <= 0 || state.map.tiles.length !== state.map.width * state.map.height) return false;
-  if (!state.map.tiles.every((tile) => ['wall', 'floor', 'moss', 'water', 'stone', 'iron', 'shale', 'scorched', 'shallow-water', 'deep-water', 'bog', 'reeds'].includes(tile))) return false;
+  if (!state.map.tiles.every((tile) => ['wall', 'floor', 'moss', 'water', 'stone', 'iron', 'shale', 'scorched', 'shallow-water', 'deep-water', 'bog', 'reeds', 'basalt', 'ash', 'ember-crack', 'lava', 'obsidian', 'crystal', 'void', 'starstone', 'rift', 'veilstone', 'corrupt', 'null', 'prism'].includes(tile))) return false;
   if (state.map.biomeId !== undefined && typeof state.map.biomeId !== 'string') return false;
   const run = state.run;
   if (typeof run.runId !== 'string' || !isFiniteNumber(run.biomeIndex) || run.biomeIndex < 1 || typeof run.biomeName !== 'string' || !['active', 'victory'].includes(run.status) || !Array.isArray(run.rooms)) return false;
+  if (run.mode !== undefined && !['campaign', 'rift'].includes(run.mode)) return false;
+  if (run.mode === 'rift' && (run.biomeIndex !== FINAL_BIOME_INDEX || !isFiniteNumber(run.riftDepth) || !Number.isInteger(run.riftDepth) || run.riftDepth < 1)) return false;
+  if (run.riftDepth !== undefined && (!isFiniteNumber(run.riftDepth) || !Number.isInteger(run.riftDepth) || run.riftDepth < 1)) return false;
   try {
     const runBiome = getBiomeDefinition(run.biomeIndex);
     if (!runBiome.combatContent || (state.map.biomeId !== undefined && state.map.biomeId !== runBiome.id)) return false;

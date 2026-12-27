@@ -1,5 +1,5 @@
 export interface Vector2 { x: number; y: number }
-export type TileType = 'wall' | 'floor' | 'moss' | 'water' | 'stone' | 'iron' | 'shale' | 'scorched' | 'shallow-water' | 'deep-water' | 'bog' | 'reeds';
+export type TileType = 'wall' | 'floor' | 'moss' | 'water' | 'stone' | 'iron' | 'shale' | 'scorched' | 'shallow-water' | 'deep-water' | 'bog' | 'reeds' | 'basalt' | 'ash' | 'ember-crack' | 'lava' | 'obsidian' | 'crystal' | 'void' | 'starstone' | 'rift' | 'veilstone' | 'corrupt' | 'null' | 'prism';
 export interface WorldMap { readonly width: number; readonly height: number; readonly tileSize: number; readonly tiles: readonly TileType[]; /** Added in Phase 6; absent on legacy Phase 0–5.5 saves. */ readonly biomeId?: string }
 export type CharacterId = 'ashen-vanguard' | 'veilstrider' | 'thornweaver' | 'hollow-heir';
 export type StatusId = 'poison' | 'bleed' | 'corrosion' | 'burn' | 'stun';
@@ -48,7 +48,7 @@ export interface BiomeCheckpoint {
   readonly biomeIndex: number; readonly playerSnapshot: PlayerSnapshot; readonly equipment: EquipmentState; readonly seed: number;
 }
 export interface RunState {
-  readonly runId: string; readonly biomeIndex: number; readonly biomeName: string; readonly status: 'active' | 'victory';
+  readonly runId: string; readonly mode?: 'campaign' | 'rift'; readonly riftDepth?: number; readonly biomeIndex: number; readonly biomeName: string; readonly status: 'active' | 'victory';
   readonly rooms: readonly RoomNode[]; readonly currentRoomId: string; readonly inventory: readonly ItemInstance[]; readonly equipment: EquipmentState;
   readonly pendingLoot: readonly ItemInstance[]; readonly gold: number; readonly xp: number; readonly kills: number;
   readonly checkpoint: BiomeCheckpoint; readonly inventoryCapacity: number; readonly securedThisRun?: number; readonly lastMessage: string;

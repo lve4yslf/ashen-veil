@@ -69,6 +69,36 @@ describe('Biome run initialization', () => {
   });
 });
 
+describe('final frontier terrain hazards', () => {
+  it('ticks Ember, Astral and Veil terrain damage during live encounters', () => {
+    const scenarios = [
+      { biomeIndex: 4, tile: 'ember-crack' as const, expectedDamage: 4 },
+      { biomeIndex: 5, tile: 'rift' as const, expectedDamage: 4 },
+      { biomeIndex: 6, tile: 'corrupt' as const, expectedDamage: 3 },
+    ];
+    for (const scenario of scenarios) {
+      const store = new GameStore(4400 + scenario.biomeIndex);
+      store.restoreMeta({ ...createDefaultMeta(), unlockedBiomeIndices: [1, 2, 3, 4, 5, 6] });
+      store.newRun(4500 + scenario.biomeIndex, undefined, scenario.biomeIndex);
+      store.enterRoom('path-a');
+      const enemy = store.getState().enemies[0]!;
+      store.startCombat(enemy.id);
+      const state = store.getState();
+      const tileX = Math.floor(state.player.position.x / state.map.tileSize);
+      const tileY = Math.floor(state.player.position.y / state.map.tileSize);
+      const tileIndex = tileY * state.map.width + tileX;
+      const tiles = [...state.map.tiles];
+      tiles[tileIndex] = scenario.tile;
+      store.restore({ ...state, map: { ...state.map, tiles }, player: { ...state.player, position: { x: tileX * state.map.tileSize + state.map.tileSize / 2, y: tileY * state.map.tileSize + state.map.tileSize / 2 } } });
+      const hpBefore = store.getState().player.hp;
+      let hazard: ReturnType<GameStore['tickTerrainHazard']> = null;
+      for (let tick = 0; tick < 40 && !hazard; tick += 1) hazard = store.tickTerrainHazard(0.05);
+      expect(hazard).toMatchObject({ tile: scenario.tile, damage: scenario.expectedDamage });
+      expect(store.getState().player.hp).toBe(hpBefore - scenario.expectedDamage);
+    }
+  });
+});
+
 describe('Biome I run progression', () => {
   it('supports combat, treasure, rest and event progression', () => {
     const store = new GameStore(9001);

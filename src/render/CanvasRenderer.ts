@@ -52,6 +52,15 @@ export class CanvasRenderer {
       'drowned-stone': '/assets/biomes/drowned-hollows/drowned-stone.webp', 'drowned-bog': '/assets/biomes/drowned-hollows/bog.svg',
       'drowned-shallow-water': '/assets/biomes/drowned-hollows/shallow-water.svg', 'drowned-deep-water': '/assets/biomes/drowned-hollows/deep-water.svg',
       reeds: '/assets/biomes/drowned-hollows/reeds.svg',
+      'ember-wall': '/assets/biomes/ember-crucible/wall.webp', 'ember-floor': '/assets/biomes/ember-crucible/floor.webp',
+      basalt: '/assets/biomes/ember-crucible/basalt.webp', ash: '/assets/biomes/ember-crucible/ash.webp',
+      'ember-crack': '/assets/biomes/ember-crucible/ember-crack.webp', lava: '/assets/biomes/ember-crucible/lava.webp', obsidian: '/assets/biomes/ember-crucible/obsidian.webp',
+      'astral-wall': '/assets/biomes/shattered-firmament/wall.webp', 'astral-floor': '/assets/biomes/shattered-firmament/floor.webp',
+      crystal: '/assets/biomes/shattered-firmament/crystal.webp', void: '/assets/biomes/shattered-firmament/void.webp',
+      starstone: '/assets/biomes/shattered-firmament/starstone.webp', rift: '/assets/biomes/shattered-firmament/rift.webp',
+      'veil-wall': '/assets/biomes/veils-heart/wall.webp', 'veil-floor': '/assets/biomes/veils-heart/floor.webp',
+      veilstone: '/assets/biomes/veils-heart/veilstone.webp', corrupt: '/assets/biomes/veils-heart/corrupt.webp',
+      null: '/assets/biomes/veils-heart/null.webp', prism: '/assets/biomes/veils-heart/prism.webp',
     };
     for (const [key, path] of Object.entries(tileAssets)) { const image = new Image(); image.src = path; this.tileImages.set(key, image); }
     this.resize();
@@ -242,6 +251,15 @@ export class CanvasRenderer {
           textureKey = type === 'wall' || type === 'deep-water' ? (type === 'wall' ? 'drowned-wall' : 'drowned-deep-water')
             : type === 'floor' ? 'drowned-floor' : type === 'stone' ? 'drowned-stone' : type === 'shallow-water' ? 'drowned-shallow-water'
               : type === 'bog' ? 'drowned-bog' : type === 'reeds' ? 'reeds' : null;
+        } else if (theme === 'ember-crucible') {
+          textureKey = type === 'wall' ? 'ember-wall' : type === 'floor' ? 'ember-floor' : type === 'basalt' ? 'basalt'
+            : type === 'ash' ? 'ash' : type === 'ember-crack' ? 'ember-crack' : type === 'lava' ? 'lava' : type === 'obsidian' ? 'obsidian' : null;
+        } else if (theme === 'shattered-firmament') {
+          textureKey = type === 'wall' ? 'astral-wall' : type === 'floor' ? 'astral-floor' : type === 'crystal' ? 'crystal'
+            : type === 'void' ? 'void' : type === 'starstone' ? 'starstone' : type === 'rift' ? 'rift' : null;
+        } else if (theme === 'veils-heart') {
+          textureKey = type === 'wall' ? 'veil-wall' : type === 'floor' ? 'veil-floor' : type === 'veilstone' ? 'veilstone'
+            : type === 'corrupt' ? 'corrupt' : type === 'null' ? 'null' : type === 'prism' ? 'prism' : null;
         }
         const texture = textureKey ? this.tileImages.get(textureKey) : undefined;
         if (texture?.complete && texture.naturalWidth > 0) {
@@ -250,12 +268,12 @@ export class CanvasRenderer {
           if (type === 'shallow-water') { ctx.fillStyle = 'rgba(91,150,150,.1)'; ctx.fillRect(px, py, tile, tile); }
           if (type === 'deep-water') { ctx.fillStyle = 'rgba(4,15,23,.16)'; ctx.fillRect(px, py, tile, tile); }
         } else if (type === 'wall') {
-          ctx.fillStyle = theme === 'iron-highlands' ? '#292a2b' : theme === 'drowned-hollows' ? '#172b31' : COLORS.wall;
+          ctx.fillStyle = theme === 'iron-highlands' ? '#292a2b' : theme === 'drowned-hollows' ? '#172b31' : theme === 'ember-crucible' ? '#30201b' : theme === 'shattered-firmament' ? '#1a1a30' : theme === 'veils-heart' ? '#171322' : COLORS.wall;
           ctx.fillRect(px, py, tile, tile);
           ctx.fillStyle = 'rgba(4, 9, 6, .24)'; ctx.fillRect(px, py + tile - 4, tile, 4);
           ctx.fillStyle = 'rgba(160, 180, 132, .07)'; ctx.fillRect(px, py, tile, 2);
         } else {
-          const floorColor = theme === 'iron-highlands' ? (variation ? '#454443' : '#383a3b') : theme === 'drowned-hollows' ? (variation ? '#29454a' : '#20383f') : (variation ? COLORS.floorA : COLORS.floorB);
+          const floorColor = theme === 'iron-highlands' ? (variation ? '#454443' : '#383a3b') : theme === 'drowned-hollows' ? (variation ? '#29454a' : '#20383f') : theme === 'ember-crucible' ? (variation ? '#44302a' : '#30211d') : theme === 'shattered-firmament' ? (variation ? '#34344d' : '#25243d') : theme === 'veils-heart' ? (variation ? '#30243c' : '#21182e') : (variation ? COLORS.floorA : COLORS.floorB);
           ctx.fillStyle = floorColor; ctx.fillRect(px, py, tile, tile);
           if (type === 'moss') {
             ctx.fillStyle = COLORS.moss; ctx.fillRect(px + 5, py + 6, 8, 4); ctx.fillRect(px + 16, py + 17, 10, 5);
@@ -272,7 +290,23 @@ export class CanvasRenderer {
             ctx.fillStyle = 'rgba(171,188,117,.22)'; ctx.beginPath(); ctx.arc(px + 18, py + 17, 3, 0, Math.PI * 2); ctx.fill();
           } else if (type === 'reeds') {
             ctx.strokeStyle = 'rgba(144,166,105,.78)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(px + 10, py + 27); ctx.lineTo(px + 8, py + 7); ctx.moveTo(px + 17, py + 28); ctx.lineTo(px + 23, py + 5); ctx.stroke();
-          } else if (type === 'iron' || type === 'shale') {
+          } else if (type === 'ember-crack' || type === 'lava') {
+            ctx.fillStyle = type === 'lava' ? 'rgba(255,91,25,.82)' : 'rgba(237,91,35,.45)'; ctx.fillRect(px, py, tile, tile);
+            ctx.strokeStyle = 'rgba(255,193,106,.8)'; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.moveTo(px + 4, py + 5); ctx.lineTo(px + 16, py + 13); ctx.lineTo(px + 11, py + 27); ctx.moveTo(px + 16, py + 13); ctx.lineTo(px + 27, py + 8); ctx.stroke();
+          } else if (type === 'rift' || type === 'corrupt') {
+            ctx.fillStyle = type === 'rift' ? 'rgba(112,75,199,.43)' : 'rgba(124,53,161,.36)'; ctx.fillRect(px, py, tile, tile);
+            ctx.strokeStyle = 'rgba(194,162,255,.72)'; ctx.beginPath(); ctx.moveTo(px + 5, py + 25); ctx.lineTo(px + 14, py + 7); ctx.lineTo(px + 25, py + 20); ctx.stroke();
+          } else if (type === 'ash') {
+            ctx.fillStyle = 'rgba(182,151,135,.16)'; ctx.fillRect(px + 5, py + 5, 22, 22);
+          } else if (type === 'void' || type === 'null') {
+            ctx.fillStyle = type === 'void' ? 'rgba(8,8,22,.96)' : 'rgba(7,5,12,.98)'; ctx.fillRect(px, py, tile, tile);
+            ctx.strokeStyle = type === 'void' ? 'rgba(144,125,229,.55)' : 'rgba(185,126,214,.52)'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(px + 6, py + 25); ctx.lineTo(px + 15, py + 5); ctx.lineTo(px + 25, py + 23); ctx.stroke();
+          } else if (type === 'crystal' || type === 'prism') {
+            ctx.fillStyle = type === 'crystal' ? 'rgba(132,151,220,.52)' : 'rgba(177,127,212,.48)';
+            ctx.beginPath(); ctx.moveTo(px + 16, py + 3); ctx.lineTo(px + 26, py + 14); ctx.lineTo(px + 19, py + 28); ctx.lineTo(px + 9, py + 22); ctx.lineTo(px + 7, py + 11); ctx.closePath(); ctx.fill();
+            ctx.strokeStyle = 'rgba(222,218,255,.62)'; ctx.stroke();
+          } else if (type === 'iron' || type === 'shale' || type === 'basalt' || type === 'obsidian' || type === 'veilstone' || type === 'starstone') {
             ctx.fillStyle = type === 'iron' ? '#6d6255' : '#4b4d4c'; ctx.fillRect(px + 3, py + 4, 26, 24);
             ctx.strokeStyle = 'rgba(220,169,103,.24)'; ctx.strokeRect(px + 5, py + 6, 22, 20);
           } else if (type === 'stone') {
@@ -281,11 +315,11 @@ export class CanvasRenderer {
             ctx.fillStyle = 'rgba(214, 216, 183, .1)'; ctx.fillRect(px + 7, py + 7, 8, 2);
           }
           const grain = (x * 17 + y * 31) % 7;
-          const grainColor = theme === 'drowned-hollows' ? 'rgba(160,207,194,.05)' : theme === 'iron-highlands' ? 'rgba(227,174,117,.045)' : 'rgba(190, 199, 147, .045)';
+          const grainColor = theme === 'drowned-hollows' ? 'rgba(160,207,194,.05)' : theme === 'iron-highlands' ? 'rgba(227,174,117,.045)' : theme === 'ember-crucible' ? 'rgba(248,135,68,.06)' : theme === 'shattered-firmament' ? 'rgba(175,160,255,.055)' : theme === 'veils-heart' ? 'rgba(185,139,235,.06)' : 'rgba(190, 199, 147, .045)';
           ctx.fillStyle = grain < 3 ? grainColor : 'rgba(5, 10, 6, .04)';
           ctx.fillRect(px + 4 + grain * 2, py + 8 + (grain % 3) * 5, 2 + (grain % 2), 1);
         }
-        if (type !== 'wall' && type !== 'deep-water') { ctx.strokeStyle = theme === 'drowned-hollows' ? 'rgba(7,21,25,.13)' : theme === 'iron-highlands' ? 'rgba(12,13,15,.18)' : COLORS.grid; ctx.strokeRect(px + .5, py + .5, tile - 1, tile - 1); }
+        if (type !== 'wall' && type !== 'deep-water' && type !== 'lava' && type !== 'void' && type !== 'null') { ctx.strokeStyle = theme === 'drowned-hollows' ? 'rgba(7,21,25,.13)' : theme === 'iron-highlands' ? 'rgba(12,13,15,.18)' : theme === 'ember-crucible' ? 'rgba(40,12,8,.28)' : theme === 'shattered-firmament' || theme === 'veils-heart' ? 'rgba(7,5,21,.23)' : COLORS.grid; ctx.strokeRect(px + .5, py + .5, tile - 1, tile - 1); }
       }
     }
   }
@@ -306,6 +340,18 @@ export class CanvasRenderer {
           if (code === 0) { ctx.strokeStyle = 'rgba(145,196,190,.23)'; ctx.beginPath(); ctx.ellipse(px, py, 5, 2, -.2, 0, Math.PI * 2); ctx.stroke(); }
           else if (code === 1) { ctx.fillStyle = 'rgba(169,207,184,.22)'; ctx.beginPath(); ctx.arc(px, py, 1.5, 0, Math.PI * 2); ctx.fill(); }
           else { ctx.fillStyle = 'rgba(92,133,124,.15)'; ctx.fillRect(px, py, 2, 3); }
+        } else if (map.biomeId === 'ember-crucible') {
+          if (code === 0) { ctx.fillStyle = 'rgba(255,139,66,.35)'; ctx.beginPath(); ctx.arc(px, py, 2, 0, Math.PI * 2); ctx.fill(); }
+          else if (code === 1) { ctx.strokeStyle = 'rgba(255,174,109,.18)'; ctx.beginPath(); ctx.moveTo(px - 4, py + 2); ctx.lineTo(px + 5, py - 3); ctx.stroke(); }
+          else { ctx.fillStyle = 'rgba(184,111,91,.13)'; ctx.fillRect(px, py, 3, 2); }
+        } else if (map.biomeId === 'shattered-firmament') {
+          if (code === 0) { ctx.fillStyle = 'rgba(175,158,255,.3)'; ctx.fillRect(px, py, 2, 2); }
+          else if (code === 1) { ctx.strokeStyle = 'rgba(173,165,241,.22)'; ctx.beginPath(); ctx.moveTo(px - 3, py + 3); ctx.lineTo(px + 4, py - 3); ctx.stroke(); }
+          else { ctx.fillStyle = 'rgba(98,112,190,.16)'; ctx.beginPath(); ctx.arc(px, py, 2, 0, Math.PI * 2); ctx.fill(); }
+        } else if (map.biomeId === 'veils-heart') {
+          if (code === 0) { ctx.fillStyle = 'rgba(205,154,255,.28)'; ctx.beginPath(); ctx.arc(px, py, 2.5, 0, Math.PI * 2); ctx.fill(); }
+          else if (code === 1) { ctx.strokeStyle = 'rgba(183,146,227,.22)'; ctx.beginPath(); ctx.moveTo(px - 3, py - 3); ctx.lineTo(px + 4, py + 3); ctx.stroke(); }
+          else { ctx.fillStyle = 'rgba(110,67,150,.17)'; ctx.fillRect(px, py, 2, 3); }
         } else if (code === 0) {
           ctx.fillStyle = 'rgba(146, 170, 102, .18)'; ctx.beginPath(); ctx.ellipse(px, py, 6, 2, -.55, 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = 'rgba(193, 207, 146, .16)'; ctx.fillRect(px - 1, py - 3, 1, 4);
@@ -460,6 +506,9 @@ export class CanvasRenderer {
       ferrumRavager: { body: '#383b3c', highlight: '#99714d', eye: '#ff9758' }, ironColossus: { body: '#292e30', highlight: '#a15f39', eye: '#ff8a42' },
       drownedAcolyte: { body: '#34474a', highlight: '#6f9690', eye: '#a9d8cb' }, mireling: { body: '#33473b', highlight: '#77936b', eye: '#d4dc8b' }, wispEel: { body: '#27424a', highlight: '#75a6a6', eye: '#b1eee1' },
       chapelDredger: { body: '#2b3a40', highlight: '#6d8181', eye: '#b5c6b8' }, bellBelow: { body: '#202e37', highlight: '#627f8b', eye: '#c5c4f3' },
+      ashwroughtReaver: { body: '#47302a', highlight: '#b65e36', eye: '#ffc078' }, cinderHound: { body: '#532820', highlight: '#d16b37', eye: '#ffd078' }, emberOracle: { body: '#45312a', highlight: '#b87546', eye: '#ffb66b' }, furnaceMarshal: { body: '#362421', highlight: '#b85b39', eye: '#ffc06a' }, pyreheartMonarch: { body: '#331d1b', highlight: '#dd673b', eye: '#fff0a8' },
+      starboundLancer: { body: '#30334f', highlight: '#8b8fd0', eye: '#d9dcff' }, prismMimic: { body: '#36354e', highlight: '#8d7ed1', eye: '#c7f2ff' }, voidMoth: { body: '#24243d', highlight: '#7066b6', eye: '#d8c7ff' }, astralHarvester: { body: '#28243f', highlight: '#8e78cf', eye: '#e2d3ff' }, astralRegent: { body: '#1f2039', highlight: '#a38bdc', eye: '#f1e6ff' },
+      veilSentinel: { body: '#242131', highlight: '#77608d', eye: '#e0c6ff' }, echoWraith: { body: '#29233b', highlight: '#8b70b2', eye: '#bfe6ff' }, nullDevourer: { body: '#1b1729', highlight: '#665178', eye: '#e5aaff' }, fracturedHerald: { body: '#211a32', highlight: '#a078bd', eye: '#e7c5ff' }, unwrittenKing: { body: '#15111f', highlight: '#9d79c6', eye: '#f3d4ff' },
     };
     const palette = enemyColors[enemy.definitionId];
     const body = palette?.body ?? (boss ? '#493d38' : elite ? '#594a34' : enemy.definitionId === 'rotling' ? '#576c45' : '#665143');

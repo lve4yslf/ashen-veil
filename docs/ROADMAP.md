@@ -8,11 +8,22 @@
 - [x] Phase 5 — Meta progression and Veil Sanctum
 - [x] Phase 5.5 — Stabilization, progression loop and game-feel polish
 - [x] Phase 6 — World expansion: Biomes II–III
-- [ ] Phase 7 — Biomes IV–VI, additional bosses and endgame
-- [ ] Phase 8 — Release polish, optimization and packaging
+- [x] Phase 7 — Biomes IV–VI and Endless Rift endgame
+- [ ] Phase 8 — Release polish, optimization, accessibility and packaging
 
-## Phase 6 status
+## Phase 7 status
 
-The Iron Highlands and The Drowned Hollows are playable expedition biomes. Each has its own enemy roster, Elite and Boss, map theme, terrain rules, reward curve, item pool, item-level floor and biome-specific room flavor. Biomes unlock sequentially after the previous biome's Boss is defeated.
+The Ember Crucible, The Shattered Firmament and The Veil’s Heart are playable campaign biomes. Each has a data-driven enemy roster, Elite, Boss, themed map, terrain behavior, reward curve and item pool. The campaign now contains six sequential Boss-gated biomes.
 
-Biome configuration is centralized in `src/data/biomes.ts`; enemy profiles live in `src/data/enemies.ts`; biome map generation and traversability live in `src/engine/map.ts`; item bases and Tier 3 affixes live in `src/data/items.ts`.
+Defeating The Unwritten King unlocks the Endless Rift. Rift floors reuse the final biome's content with seeded maps, steadily scaled enemies, increasing rewards and a refreshed checkpoint after each Boss clear. The highest depth reached persists in meta progression.
+
+Biome configuration is centralized in `src/data/biomes.ts`; enemy combat definitions live in `src/data/enemies.ts`; terrain generation and collision rules live in `src/engine/map.ts`; item bases, affixes and curses live in `src/data/items.ts`; Rift progression and campaign rewards are managed by `src/store/gameStore.ts`.
+
+## Phase 8 focus
+
+- Run the full Vitest and Vite build toolchain from a clean install.
+- Browser playthrough and regression pass across all six campaign biomes and Rift checkpoint transitions.
+- Balance boss telegraphs, hazards, XP/Gold/Shards and late-tier item drop rates.
+- Performance profiling for older integrated-GPU hardware and long Rift sessions.
+- Accessibility pass for skill buttons, focus states, input remapping and reduced screen shake.
+- Final release packaging, versioned saves, export/import validation and deployment notes.
