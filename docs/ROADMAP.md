@@ -1,15 +1,18 @@
-# Ashen Veil Roadmap
+# Roadmap — Ashen Veil
 
-## Completed
+- [x] Phase 0 — Foundation and movement prototype
+- [x] Phase 1 — Core game systems and HUD settings
+- [x] Phase 2 — Biome I vertical slice, items, inventory and save
+- [x] Phase 3 — Real-time action combat and targeting modes
+- [x] Phase 4 — Character roster and skill kits
+- [x] Phase 5 — Meta progression and Veil Sanctum
+- [x] Phase 5.5 — Stabilization, progression loop and game-feel polish
+- [x] Phase 6 — World expansion: Biomes II–III
+- [ ] Phase 7 — Biomes IV–VI, additional bosses and endgame
+- [ ] Phase 8 — Release polish, optimization and packaging
 
-- [x] Phase 0 — Technical foundation: Vite, TypeScript, seeded map, player movement and Canvas renderer.
-- [x] Phase 1 — Core game systems: damage, armor, status effects, enemy definitions, poison spread, Settings and configurable HUD.
-- [x] Phase 2 — Biome I vertical slice: route graph, room types, item generation, equipment/inventory, loot rewards, elite, boss, checkpoint reset, autosave/continue and JSON backup.
-- [x] Phase 3 — Real-time action combat: Beginner/Advanced aiming modes, hit/arc checks, Q/E/R skills, dodge/invulnerability, enemy telegraphs and cooldown HUD.
-- [x] Phase 4 — Character System: four selectable archetypes, distinct stat profiles/passives, character-specific Q/E/R kits, Hollow Heir T/Resonance skill, portraits, Canvas silhouettes and legacy-save migration.
+## Phase 6 status
 
-## Next
+The Iron Highlands and The Drowned Hollows are playable expedition biomes. Each has its own enemy roster, Elite and Boss, map theme, terrain rules, reward curve, item pool, item-level floor and biome-specific room flavor. Biomes unlock sequentially after the previous biome's Boss is defeated.
 
-- [ ] Phase 5 — Meta Progression: persistent stash, meta currency, permanent upgrades, secure-item rules, biome checkpoint/death handling and hub progression.
-- [ ] Phase 6 — World Expansion: Biomes II–III, unique enemy families, biome hazards, events, elite encounters and bosses.
-- [ ] Phase 7 — Full Content & Release: Biomes IV–VI, endgame, narrative progression, audio, richer animation/VFX, performance, accessibility, balance simulations and deployment.
+Biome configuration is centralized in `src/data/biomes.ts`; enemy profiles live in `src/data/enemies.ts`; biome map generation and traversability live in `src/engine/map.ts`; item bases and Tier 3 affixes live in `src/data/items.ts`.

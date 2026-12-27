@@ -44,7 +44,7 @@ function actionState(enemy = actionEnemy): GameState {
   return {
     paused: false, seed: 1, rngState: 1, map: actionMap,
     player: actionPlayer, enemies: [enemy],
-    combat: { enemyId: enemy.id, turn: 0, log: [], result: null },
+    combat: { enemyId: enemy.id, log: [], result: null },
     run: {} as unknown as GameState['run'],
   };
 }
@@ -156,4 +156,14 @@ it('Hollow Heir gains Resonance from successful basic hits', () => {
   const state = { ...actionState(), player: { ...actionPlayer, characterId: 'hollow-heir' as const, resonance: 0 } };
   const step = controller.step(state, actionInput({ attackHeld: true }), 0.05, 'advanced');
   expect(step.player.resonance).toBeGreaterThan(0);
+});
+
+
+it('applies equipped cooldown reduction and bonus status stacks to character skills', () => {
+  const controller = new ActionCombatController();
+  const equipped = { uid: 'swift-blight', baseId: 'thornbite', rarity: 'rare' as const, itemLevel: 2, affixIds: ['of-swift-step', 'of-blighted-echo'] };
+  const state = { ...actionState(), run: { equipment: { weapon: equipped, armor: null, helm: null, gloves: null, boots: null, ring1: null, ring2: null, amulet: null } } as unknown as GameState['run'] };
+  const step = controller.step(state, actionInput({ skillPressed: ['q'] }), 0.05, 'advanced');
+  expect(step.enemyHits[0]?.statusStacks).toBe(2);
+  expect(controller.getCooldowns().q).toBeCloseTo(4.275, 3);
 });

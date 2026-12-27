@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#10130f" />
     <meta name="description" content="Ashen Veil — a dark fantasy action roguelike with four playable vessels and real-time combat." />
-    <title>Ashen Veil — The Four Vessels</title>
+    <title>Ashen Veil — The Veil Sanctum</title>
   </head>
   <body>
     <main id="app" class="game-shell">
@@ -15,11 +15,12 @@
       <div id="game-hud" class="game-hud hidden" aria-hidden="true">
         <section id="hud-character" class="hud-character hidden">
           <span class="character-mark" aria-hidden="true">A</span>
-          <span class="hud-character-copy"><strong id="hud-character-name">THE WANDERER</strong><small id="hud-character-level">LEVEL 01</small></span>
+          <span class="hud-character-copy"><strong id="hud-character-name">THE WANDERER</strong><small id="hud-character-level">LEVEL 01</small><small id="hud-character-xp">0 / 100 XP</small><i class="hud-xp-track"><b id="hud-character-xp-fill"></b></i></span>
         </section>
         <section id="hud-health" class="hud-health hidden">
           <div class="hud-line"><span>VITALITY</span><strong id="hud-health-value">100 / 100</strong></div>
           <div class="health-track"><span id="hud-health-fill"></span></div>
+          <div class="hud-line hud-meta-line"><span>GOLD</span><strong id="hud-gold-value">0 G</strong></div>
         </section>
         <div id="hud-fps" class="hud-metric hidden"><span>SYSTEM</span><strong id="hud-fps-value">— FPS</strong></div>
         <div id="hud-position" class="hud-metric hidden"><span>POSITION</span><strong id="hud-position-value">—</strong></div>
@@ -36,7 +37,7 @@
 
       <section id="action-hud" class="action-hud hidden" aria-label="Real-time combat controls">
         <div id="boss-health-wrap" class="boss-health-wrap hidden">
-          <div class="boss-health-heading"><span id="boss-health-name">THE HOLLOW WARDEN</span><small>ELITE PRESENCE</small></div>
+          <div class="boss-health-heading"><span id="boss-health-name">THE HOLLOW WARDEN</span><small id="boss-health-tier">BOSS PRESENCE</small></div>
           <div class="boss-health-track"><span id="boss-health-fill"></span></div>
         </div>
         <div class="action-dock">
@@ -47,12 +48,12 @@
             <small id="action-target-value">38 / 38</small>
           </div>
           <div class="skill-slots" aria-label="Skills">
-            <div id="skill-basic" class="skill-slot" title="Basic attack · Left mouse button"><span class="skill-symbol">⚔</span><small>LMB</small><span class="skill-cooldown"></span></div>
-            <div id="skill-q" class="skill-slot" title="Ashen Lunge · Dash and apply bleed · Q"><span class="skill-symbol">➶</span><small>Q</small><span class="skill-cooldown"></span></div>
-            <div id="skill-e" class="skill-slot" title="Iron Vow · Guard briefly · E"><span class="skill-symbol">◈</span><small>E</small><span class="skill-cooldown"></span></div>
-            <div id="skill-r" class="skill-slot" title="Character skill · R"><span class="skill-symbol">✦</span><small>R</small><span class="skill-cooldown"></span></div>
-            <div id="skill-t" class="skill-slot hidden" title="Veil Collapse · T"><span class="skill-symbol">✧</span><small>T</small><span class="skill-cooldown"></span></div>
-            <div id="skill-dodge" class="skill-slot" title="Evade · Space"><span class="skill-symbol">»</span><small>SPACE</small><span class="skill-cooldown"></span></div>
+            <button id="skill-basic" type="button" class="skill-slot" title="Basic attack · Left mouse button"><span class="skill-symbol"><img src="/assets/ui/skills/skill-basic.svg" alt="" /></span><small>LMB</small><span class="skill-cooldown"></span></button>
+            <button id="skill-q" type="button" class="skill-slot" title="Ashen Lunge · Dash and apply bleed · Q"><span class="skill-symbol"><img src="/assets/ui/skills/skill-dash.svg" alt="" /></span><small>Q</small><span class="skill-cooldown"></span></button>
+            <button id="skill-e" type="button" class="skill-slot" title="Iron Vow · Guard briefly · E"><span class="skill-symbol"><img src="/assets/ui/skills/skill-guard.svg" alt="" /></span><small>E</small><span class="skill-cooldown"></span></button>
+            <button id="skill-r" type="button" class="skill-slot" title="Character skill · R"><span class="skill-symbol"><img src="/assets/ui/skills/skill-arcane.svg" alt="" /></span><small>R</small><span class="skill-cooldown"></span></button>
+            <button id="skill-t" type="button" class="skill-slot hidden" title="Veil Collapse · T"><span class="skill-symbol"><img src="/assets/ui/skills/skill-arcane.svg" alt="" /></span><small>T</small><span class="skill-cooldown"></span></button>
+            <button id="skill-dodge" type="button" class="skill-slot" title="Evade · Space"><span class="skill-symbol">»</span><small>SPACE</small><span class="skill-cooldown"></span></button>
           </div>
         </div>
         <div class="combat-mode-label" id="combat-mode-label">BEGINNER ASSIST</div>
@@ -65,7 +66,7 @@
         <div class="menu-backdrop"></div>
         <div class="menu-content">
           <span class="menu-kicker">A ROGUELIKE EXPEDITION</span>
-          <div class="menu-title-wrap"><span class="menu-sigil">✧</span><h1>ASHEN <em>VEIL</em></h1><span class="menu-subtitle">THE VERDANT VERGE</span></div>
+          <div class="menu-title-wrap"><span class="menu-sigil">✧</span><h1>ASHEN <em>VEIL</em></h1><span id="menu-biome-name" class="menu-subtitle">THE VERDANT VERGE</span></div>
           <div class="menu-divider"><span></span><i>✦</i><span></span></div>
           <p class="menu-copy">The old paths have withered. Beyond the veil, something still remembers your name.</p>
           <section class="roster-picker" aria-label="Choose a character">
@@ -90,14 +91,35 @@
             </div>
             <div id="selected-character-detail" class="selected-character-detail" aria-live="polite"></div>
           </section>
+          <section class="biome-picker" aria-label="Choose an expedition biome">
+            <div class="roster-heading"><span class="eyebrow">CHOOSE YOUR FRONTIER</span><small>NEW FRONTIERS OPEN WHEN THEIR PREDECESSOR'S BOSS FALLS</small></div>
+            <div class="biome-select-grid">
+              <button class="biome-card selected" data-biome-select="1" type="button" aria-pressed="true"><span class="biome-card-mark verdant">✧</span><strong>VERDANT VERGE</strong><small>ROOTS · MOSS · BRIAR</small><i data-biome-state>SELECTED</i></button>
+              <button class="biome-card biome-locked" data-biome-select="2" type="button" aria-pressed="false" disabled><span class="biome-card-mark iron">⌁</span><strong>IRON HIGHLANDS</strong><small>SLAG · BASALT · FORGE</small><i data-biome-state>LOCKED · BOSS GATE</i></button>
+              <button class="biome-card biome-locked" data-biome-select="3" type="button" aria-pressed="false" disabled><span class="biome-card-mark drowned">≈</span><strong>DROWNED HOLLOWS</strong><small>BRINE · REEDS · BELLS</small><i data-biome-state>LOCKED · BOSS GATE</i></button>
+            </div>
+            <p id="selected-biome-detail" class="selected-biome-detail" aria-live="polite"></p>
+          </section>
           <div class="menu-actions">
             <button id="continue-button" class="menu-button primary-menu-button hidden" type="button">CONTINUE EXPEDITION <small>RESUME FROM THE LAST SAFE MOMENT</small></button>
             <button id="new-run-button" class="menu-button" type="button">BEGIN A NEW EXPEDITION <small>ENTER THE VERDANT VERGE</small></button>
+            <button id="hub-button" class="menu-link hub-menu-link" type="button">✧  ENTER THE VEIL SANCTUM</button>
             <button id="menu-export-button" class="menu-link" type="button">EXPORT LOCAL SAVE</button>
             <label class="menu-link import-label" for="import-save-input">IMPORT LOCAL SAVE</label>
             <input id="import-save-input" class="visually-hidden" type="file" accept="application/json,.json" />
           </div>
-          <span class="menu-version">FIELD RECORD 04 · THE FOUR VESSELS</span>
+          <span class="menu-version">VERSION 0.8.0 · WORLD EXPANSION</span>
+        </div>
+      </section>
+
+      <section id="hub-overlay" class="screen-overlay modal-layer hidden" aria-label="The Veil Sanctum">
+        <div class="lore-panel hub-panel">
+          <header class="modal-heading"><div><span class="eyebrow">META PROGRESSION / PERSISTENT SANCTUM</span><h2>The Veil Sanctum</h2><p>What is secured here will outlive any failed expedition.</p></div><button id="hub-close" class="close-button" type="button" aria-label="Close sanctum">×</button></header>
+          <section class="hub-wallet"><div><span class="eyebrow">PERSISTENT CURRENCY</span><strong id="hub-shard-count">0000</strong><small>VEIL SHARDS</small></div><p id="hub-record">0 EXPEDITIONS · 0 ROOMS CLEARED · 0 BOSSES · 0 FALLS</p></section>
+          <section class="hub-section"><div class="hub-section-heading"><div><span class="eyebrow">PERMANENT RITES</span><h3>Sanctum Upgrades</h3></div><small>SPEND VEIL SHARDS</small></div><div id="hub-upgrades" class="hub-upgrade-grid"></div></section>
+          <section class="hub-section"><div class="hub-section-heading"><div><span class="eyebrow">PERSISTENT STORAGE</span><h3>Relic Vault</h3></div><small id="hub-stash-capacity">0 / 36 STORED</small></div><div class="vault-controls"><label>RARITY <select id="hub-vault-filter"><option value="all">ALL</option><option value="common">COMMON</option><option value="uncommon">UNCOMMON</option><option value="rare">RARE</option><option value="epic">EPIC</option><option value="legendary">LEGENDARY</option></select></label><label>SORT <select id="hub-vault-sort"><option value="newest">RECENT</option><option value="rarity">RARITY</option><option value="item-level">ITEM LEVEL</option></select></label></div><div id="hub-stash-list" class="hub-item-list"></div></section>
+          <section class="hub-section"><div class="hub-section-heading"><div><span class="eyebrow">NEXT EXPEDITION</span><h3>Prepared Relics</h3></div><small id="hub-prepared-capacity">0 / 3 PREPARED</small></div><p class="hub-note">Prepare up to three stored items. They enter your backpack when you begin a new expedition.</p><div id="hub-prepared-list" class="hub-item-list"></div></section>
+          <footer class="panel-note">VEIL SHARDS, UPGRADES AND STORED RELICS PERSIST BETWEEN RUNS ON THIS DEVICE.</footer>
         </div>
       </section>
 
@@ -163,9 +185,10 @@
           <label class="setting-row"><span><strong>Character</strong><small>Name and current level</small></span><input type="checkbox" data-hud-setting="character" /></label>
           <label class="setting-row"><span><strong>FPS counter</strong><small>Rendering frame rate</small></span><input type="checkbox" data-hud-setting="fps" /></label>
           <label class="setting-row"><span><strong>Position</strong><small>Current map tile coordinates</small></span><input type="checkbox" data-hud-setting="position" /></label>
+          <label class="setting-row"><span><strong>Sound effects</strong><small>Combat, dodge, telegraph and UI audio</small></span><input type="checkbox" data-audio-setting="sfx" /></label>
         </section>
         <section class="settings-box fullscreen-box"><div><span class="eyebrow">VIEWPORT</span><h2>Display mode</h2><p class="settings-description">The game fills the browser viewport automatically. Fullscreen hides browser chrome when permitted.</p></div><button id="fullscreen-button" class="secondary-button" type="button">ENTER FULLSCREEN</button></section>
-        <section class="settings-box save-box"><div><span class="eyebrow">LOCAL DATA</span><span class="settings-index">03 / 03</span><h2>Save file</h2><p class="settings-description">Run progress is stored in this browser. Export a backup before clearing browser data or changing devices.</p></div><div class="save-actions"><button id="settings-export-button" class="secondary-button" type="button">EXPORT JSON</button><label class="secondary-button import-button" for="settings-import-input">IMPORT JSON</label><input id="settings-import-input" class="visually-hidden" type="file" accept="application/json,.json" /></div></section>
+        <section class="settings-box save-box"><div><span class="eyebrow">LOCAL DATA</span><span class="settings-index">03 / 03</span><h2>Save file</h2><p class="settings-description">Run progress is stored in this browser. Export a backup before clearing browser data or changing devices.</p></div><div class="save-actions"><button id="settings-export-button" class="secondary-button" type="button">EXPORT JSON</button><button id="settings-menu-button" class="secondary-button" type="button">RETURN TO TITLE · KEEP RUN</button><label class="secondary-button import-button" for="settings-import-input">IMPORT JSON</label><input id="settings-import-input" class="visually-hidden" type="file" accept="application/json,.json" /></div></section>
         <footer class="panel-footer"><span>WASD · MOVE</span><span>LMB · ATTACK</span><span>Q / E / R · SKILLS</span><span>SPACE · DODGE</span><span>TAB · TARGET</span><span>ESC · SETTINGS</span></footer>
       </section>
     </main>

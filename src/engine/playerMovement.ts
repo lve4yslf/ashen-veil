@@ -1,11 +1,14 @@
 import type { Player, Vector2, WorldMap } from '../core/types';
-import { canOccupy } from './map';
+import { canOccupy, getTerrainSpeedMultiplier, getTile } from './map';
 
 export function movePlayer(player: Player, input: Vector2, deltaSeconds: number, map: WorldMap): Player {
   const maxStep = 0.05;
   const safeDelta = Math.max(0, Math.min(deltaSeconds, maxStep));
-  const dx = input.x * player.speed * safeDelta;
-  const dy = input.y * player.speed * safeDelta;
+  const tileX = Math.floor(player.position.x / map.tileSize);
+  const tileY = Math.floor(player.position.y / map.tileSize);
+  const terrainSpeed = getTerrainSpeedMultiplier(getTile(map, tileX, tileY));
+  const dx = input.x * player.speed * terrainSpeed * safeDelta;
+  const dy = input.y * player.speed * terrainSpeed * safeDelta;
   let nextX = player.position.x;
   let nextY = player.position.y;
 

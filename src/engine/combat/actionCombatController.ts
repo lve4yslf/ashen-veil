@@ -2,6 +2,8 @@ import type { Enemy, EnemyActionPhase, GameState, Player, StatusId, Vector2 } fr
 import { canOccupy } from '../map';
 import { movePlayer } from '../playerMovement';
 import { hasStatus } from './statusSystem';
+import { ENEMY_DEFINITIONS } from '../../data/enemies';
+import { getEquipmentCombatEffects } from '../items/itemEffects';
 
 export type CombatMode = 'beginner' | 'advanced';
 export type ActionSkillId = 'q' | 'e' | 'r' | 't';
@@ -58,34 +60,12 @@ export interface ActionCombatStep {
   readonly swing: ActionSwingType | null;
 }
 
-interface EnemyProfile {
-  readonly speed: number;
-  readonly range: number;
-  readonly halfArc: number;
-  readonly windup: number;
-  readonly recovery: number;
-  readonly damageMultiplier: number;
-}
-
 interface EnemyBrain {
   phase: EnemyActionPhase;
   timer: number;
   cooldown: number;
   direction: Vector2;
 }
-
-const ENEMY_PROFILES: Record<Enemy['tier'], EnemyProfile> = {
-  normal: { speed: 84, range: 82, halfArc: 0.56, windup: 0.72, recovery: 0.62, damageMultiplier: 0.9 },
-  elite: { speed: 92, range: 98, halfArc: 0.72, windup: 0.84, recovery: 0.78, damageMultiplier: 1.12 },
-  boss: { speed: 74, range: 128, halfArc: 0.86, windup: 1.02, recovery: 0.95, damageMultiplier: 1.28 },
-};
-
-const STATUS_ATTACKS: Partial<Record<string, { statusId: StatusId; stacks: number; duration: number }>> = {
-  rotling: { statusId: 'poison', stacks: 1, duration: 3 },
-  briarStalker: { statusId: 'bleed', stacks: 1, duration: 3 },
-  thornMauler: { statusId: 'bleed', stacks: 2, duration: 3 },
-  hollowWarden: { statusId: 'corrosion', stacks: 1, duration: 3 },
-};
 
 export function normalizeVector(vector: Vector2): Vector2 {
   const magnitude = Math.hypot(vector.x, vector.y);
@@ -197,6 +177,7 @@ export class ActionCombatController {
     let player: Player = { ...state.player, guarding: this.guardRemaining > 0 };
     let aimDirection = normalizeVector(input.aimDirection);
     const livingEnemies = state.enemies.filter((enemy) => enemy.hp > 0);
+    const equipmentEffects = getEquipmentCombatEffects(state.run.equipment);
     const nearest = getNearestEnemy(player, livingEnemies, 360);
     const encounterStarted = !state.combat && nearest && Math.hypot(nearest.position.x - player.position.x, nearest.position.y - player.position.y) <= 300
       ? nearest.id : null;
@@ -252,13 +233,13 @@ export class ActionCombatController {
     const awardResonance = (hits: readonly Enemy[], amountPerHit: number): void => {
       if (characterId !== 'hollow-heir' || hits.length === 0) return;
       const markedBonus = hits.filter((enemy) => enemy.statuses.length > 0).length * 3;
-      const resonance = Math.min(100, (player.resonance ?? 0) + hits.length * amountPerHit + markedBonus);
+      const resonance = Math.min(100, (player.resonance ?? 0) + (hits.length * amountPerHit + markedBonus) * equipmentEffects.resonanceGainMultiplier);
       player = { ...player, resonance };
     };
     const addHits = (hits: readonly Enemy[], multiplier: number, statusId?: StatusId, stacks = 1, duration = 2): void => {
       for (const enemy of hits) {
         const status = statusId ? addStatus(statusId, duration) : null;
-        enemyHits.push({ enemyId: enemy.id, multiplier, ...(status ? { statusId: status.statusId, statusStacks: stacks, statusDuration: status.statusDuration } : {}) });
+        enemyHits.push({ enemyId: enemy.id, multiplier, ...(status ? { statusId: status.statusId, statusStacks: stacks + equipmentEffects.statusStackBonus, statusDuration: status.statusDuration } : {}) });
       }
     };
 
@@ -297,25 +278,25 @@ export class ActionCombatController {
             player = movePlayerDistance(player, aimDirection, 118, state.map);
             const hits = livingEnemies.filter((enemy) => distanceToSegment(enemy.position, start, player.position) <= enemy.radius + 23);
             addHits(hits, 1.28, 'bleed', 1, 2);
-            this.skillCooldowns.q = 4.5;
+            this.skillCooldowns.q = 4.5 * (1 - equipmentEffects.cooldownReduction);
             this.invulnerabilityRemaining = Math.max(this.invulnerabilityRemaining, 0.12);
           } else if (characterId === 'veilstrider') {
             const start = player.position;
             player = movePlayerDistance(player, aimDirection, 150, state.map);
             const hits = livingEnemies.filter((enemy) => distanceToSegment(enemy.position, start, player.position) <= enemy.radius + 20);
             addHits(hits.slice(0, 3), 1.18, 'bleed', 1, 2);
-            this.skillCooldowns.q = 4.1;
+            this.skillCooldowns.q = 4.1 * (1 - equipmentEffects.cooldownReduction);
             this.invulnerabilityRemaining = Math.max(this.invulnerabilityRemaining, 0.16);
           } else if (characterId === 'thornweaver') {
             const end = { x: player.position.x + aimDirection.x * 190, y: player.position.y + aimDirection.y * 190 };
             const hits = livingEnemies.filter((enemy) => distanceToSegment(enemy.position, player.position, end) <= enemy.radius + 11);
             addHits(hits.slice(0, 4), 1.08, 'poison', 2, 4);
-            this.skillCooldowns.q = 3.8;
+            this.skillCooldowns.q = 3.8 * (1 - equipmentEffects.cooldownReduction);
           } else {
             const end = { x: player.position.x + aimDirection.x * 188, y: player.position.y + aimDirection.y * 188 };
             const hits = livingEnemies.filter((enemy) => distanceToSegment(enemy.position, player.position, end) <= enemy.radius + 15);
             addHits(hits.slice(0, 4), 1.28, 'corrosion', 1, 3);
-            this.skillCooldowns.q = 4.4;
+            this.skillCooldowns.q = 4.4 * (1 - equipmentEffects.cooldownReduction);
           }
           awardResonance(livingEnemies.filter((enemy) => enemyHits.slice(skillHitStart).some((hit) => hit.enemyId === enemy.id)), 15);
           this.dodgeDirection = aimDirection;
@@ -325,25 +306,25 @@ export class ActionCombatController {
           if (characterId === 'ashen-vanguard') {
             this.guardRemaining = 1.45;
             player = { ...player, guarding: true };
-            this.skillCooldowns.e = 7.5;
+            this.skillCooldowns.e = 7.5 * (1 - equipmentEffects.cooldownReduction);
           } else if (characterId === 'veilstrider') {
             const candidates = livingEnemies.map((enemy) => ({ enemy, distance: Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) }))
               .filter((entry) => entry.distance <= 134)
               .sort((a, b) => a.distance - b.distance);
             const selected = candidates.find((entry) => entry.enemy.id === this.selectedTargetId)?.enemy ?? candidates[0]?.enemy;
             if (selected) addHits([selected], selected.hp / selected.maxHp <= 0.4 ? 2.05 : 1.72, 'bleed', 1, 3);
-            this.skillCooldowns.e = 6.8;
+            this.skillCooldowns.e = 6.8 * (1 - equipmentEffects.cooldownReduction);
           } else if (characterId === 'thornweaver') {
             const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 108 + enemy.radius);
             addHits(hits, 0.55, 'stun', 1, 1.5);
-            this.skillCooldowns.e = 8.2;
+            this.skillCooldowns.e = 8.2 * (1 - equipmentEffects.cooldownReduction);
           } else {
             const start = player.position;
             player = movePlayerDistance(player, aimDirection, 124, state.map);
             const hits = livingEnemies.filter((enemy) => distanceToSegment(enemy.position, start, player.position) <= enemy.radius + 18);
             addHits(hits.slice(0, 2), 1.05, 'corrosion', 1, 2);
             this.invulnerabilityRemaining = Math.max(this.invulnerabilityRemaining, 0.3);
-            this.skillCooldowns.e = 6.4;
+            this.skillCooldowns.e = 6.4 * (1 - equipmentEffects.cooldownReduction);
           }
           awardResonance(livingEnemies.filter((enemy) => enemyHits.slice(skillHitStart).some((hit) => hit.enemyId === enemy.id)), 12);
         } else if (skill === 'r') {
@@ -351,19 +332,19 @@ export class ActionCombatController {
           if (characterId === 'ashen-vanguard') {
             const hits = livingEnemies.filter((enemy) => isWithinArc(player.position, enemy.position, aimDirection, 124, 1.02, enemy.radius));
             addHits(hits, 1.58, 'burn', 1, 3);
-            this.skillCooldowns.r = 10;
+            this.skillCooldowns.r = 10 * (1 - equipmentEffects.cooldownReduction);
           } else if (characterId === 'veilstrider') {
             const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 96 + enemy.radius);
             addHits(hits, 1.28, 'bleed', 1, 2);
-            this.skillCooldowns.r = 9.6;
+            this.skillCooldowns.r = 9.6 * (1 - equipmentEffects.cooldownReduction);
           } else if (characterId === 'thornweaver') {
             const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 116 + enemy.radius);
             addHits(hits, 1.48, 'poison', 2, 4);
-            this.skillCooldowns.r = 11;
+            this.skillCooldowns.r = 11 * (1 - equipmentEffects.cooldownReduction);
           } else {
             const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 112 + enemy.radius);
             addHits(hits, 1.28, 'stun', 1, 1.5);
-            this.skillCooldowns.r = 11.5;
+            this.skillCooldowns.r = 11.5 * (1 - equipmentEffects.cooldownReduction);
           }
           awardResonance(livingEnemies.filter((enemy) => enemyHits.slice(skillHitStart).some((hit) => hit.enemyId === enemy.id)), 22);
         }
@@ -376,7 +357,9 @@ export class ActionCombatController {
       const distance = Math.hypot(original.position.x - player.position.x, original.position.y - player.position.y);
       if (!activeEncounter && distance > 320) return original;
 
-      const profile = ENEMY_PROFILES[original.tier];
+      const enemyDefinition = ENEMY_DEFINITIONS[original.definitionId];
+      if (!enemyDefinition) return original;
+      const profile = enemyDefinition.combatProfile;
       const brain = this.enemyBrains.get(original.id) ?? { phase: 'chase' as EnemyActionPhase, timer: 0, cooldown: 0, direction: { x: 1, y: 0 } };
       brain.cooldown = Math.max(0, brain.cooldown - delta);
       let enemy: Enemy = original;
@@ -399,9 +382,11 @@ export class ActionCombatController {
           const toPlayer = normalizeVector({ x: player.position.x - enemy.position.x, y: player.position.y - enemy.position.y });
           const currentDistance = Math.hypot(player.position.x - enemy.position.x, player.position.y - enemy.position.y);
           const facingDot = toPlayer.x * brain.direction.x + toPlayer.y * brain.direction.y;
-          if (currentDistance <= profile.range + player.radius && facingDot >= Math.cos(profile.halfArc) && this.invulnerabilityRemaining <= 0) {
-            const status = STATUS_ATTACKS[enemy.definitionId];
-            playerHits.push({ enemyId: enemy.id, multiplier: profile.damageMultiplier, ...(status ? { statusId: status.statusId, statusStacks: status.stacks, statusDuration: status.duration } : {}) });
+          const shape = profile.telegraphShape ?? 'arc';
+          const facingHit = shape === 'circle' || (shape === 'line' ? facingDot >= Math.cos(0.2) : facingDot >= Math.cos(profile.halfArc));
+          if (currentDistance <= profile.range + player.radius && facingHit && this.invulnerabilityRemaining <= 0) {
+            const status = enemyDefinition.attackStatus;
+            playerHits.push({ enemyId: enemy.id, multiplier: profile.damageMultiplier, ...(status ? { statusId: status.id, statusStacks: status.stacks, statusDuration: status.duration } : {}) });
           }
           brain.phase = 'recover';
           brain.timer = profile.recovery;
@@ -419,6 +404,7 @@ export class ActionCombatController {
         attackDirection: brain.direction,
         attackRange: profile.range,
         attackArc: profile.halfArc,
+        attackShape: profile.telegraphShape ?? 'arc',
       };
       this.enemyBrains.set(enemy.id, brain);
       return visuals;

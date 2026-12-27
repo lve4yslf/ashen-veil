@@ -95,9 +95,21 @@ export function getCharacterDefinition(characterId: CharacterId | undefined): Ch
   return CHARACTER_DEFINITIONS[characterId && isCharacterId(characterId) ? characterId : DEFAULT_CHARACTER_ID];
 }
 
+export function getCharacterStatsAtLevel(characterId: CharacterId, level = 1): CharacterBaseStats {
+  const stats = getCharacterDefinition(characterId).baseStats;
+  const safeLevel = Math.max(1, Math.min(20, Math.floor(level)));
+  return {
+    ...stats,
+    maxHp: stats.maxHp + (safeLevel - 1) * 5,
+    attack: stats.attack + Math.floor((safeLevel - 1) / 2),
+    armor: stats.armor + Math.floor((safeLevel - 1) / 3),
+  };
+}
+
 export function createCharacterPlayer(characterId: CharacterId, position: Vector2, level = 1): Player {
   const definition = getCharacterDefinition(characterId);
-  const stats = definition.baseStats;
+  const safeLevel = Math.max(1, Math.min(20, Math.floor(level)));
+  const stats = getCharacterStatsAtLevel(characterId, safeLevel);
   return {
     id: characterId,
     name: definition.name,
@@ -113,7 +125,7 @@ export function createCharacterPlayer(characterId: CharacterId, position: Vector
     position,
     radius: 10,
     speed: stats.speed,
-    level,
+    level: safeLevel,
     guarding: false,
     resonance: 0,
     specialUsedThisRoom: false,

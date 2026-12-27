@@ -66,7 +66,10 @@ export function getAvailableRooms(rooms: readonly RoomNode[], currentRoomId: str
   return current.nextRoomIds.map((id) => rooms.find((room) => room.id === id)).filter((room): room is RoomNode => Boolean(room));
 }
 
-export function roomLabel(type: RoomType): string {
-  const labels: Record<RoomType, string> = { start: 'Sanctuary', combat: 'Hunt', elite: 'Elite', treasure: 'Treasure', event: 'Fateful Choice', rest: 'Rest', boss: 'Warden' };
+export function roomLabel(type: RoomType, biomeIndex = 1): string {
+  if (type === 'boss') return biomeIndex === 2 ? 'Iron Colossus' : biomeIndex === 3 ? 'Bell Below' : 'Hollow Warden';
+  if (type === 'rest') return biomeIndex === 2 ? 'Forge Camp' : biomeIndex === 3 ? 'Dry Belfry' : 'Rest';
+  if (type === 'start') return biomeIndex === 2 ? 'Highland Gate' : biomeIndex === 3 ? 'Flooded Steps' : 'Sanctuary';
+  const labels: Record<RoomType, string> = { start: 'Sanctuary', combat: biomeIndex === 2 ? 'Raiders' : biomeIndex === 3 ? 'Drowned' : 'Hunt', elite: biomeIndex === 2 ? 'Iron Elite' : biomeIndex === 3 ? 'Dredger' : 'Elite', treasure: 'Treasure', event: 'Fateful Choice', rest: 'Rest', boss: 'Warden' };
   return labels[type];
 }

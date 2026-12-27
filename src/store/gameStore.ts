@@ -1,18 +1,22 @@
 import type {
-  BiomeCheckpoint, CombatState, Enemy, EquipmentSlot, EquipmentState, GameState, ItemInstance, Player, PlayerActionId,
+  BiomeCheckpoint, CombatState, Enemy, EquipmentSlot, EquipmentState, GameState, ItemInstance, Player,
   RoomNode, RunState, StatId, StatusId, CharacterId,
 } from '../core/types';
-import { DEFAULT_CHARACTER_ID, createCharacterPlayer, getCharacterDefinition, isCharacterId } from '../data/characters';
+import { DEFAULT_CHARACTER_ID, createCharacterPlayer, getCharacterDefinition, getCharacterStatsAtLevel, isCharacterId } from '../data/characters';
 import { ENEMY_DEFINITIONS } from '../data/enemies';
-import { AFFIXES, BASE_ITEMS, CURSES, getEquipmentSlotForItem } from '../data/items';
-import { resolvePlayerAction } from '../engine/combat/combatSystem';
+import { BASE_ITEMS, getEquipmentSlotForItem } from '../data/items';
+import { isValidItemInstance } from '../data/itemValidation';
+import { getItemStatMods } from '../engine/items/itemStats';
+import { BIOME_DEFINITIONS, getBiomeDefinition, STARTING_BIOME_INDEX } from '../data/biomes';
+import { getLevelFromTotalXp } from '../progression/levelProgression';
 import { calculateDamage } from '../engine/combat/damageSystem';
 import { applyStatus, tickStatuses } from '../engine/combat/statusSystem';
 import { spreadPoisonOnDeath } from '../engine/combat/poisonSpread';
-import { createDemoMap } from '../engine/map';
+import { createDemoMap, getTile } from '../engine/map';
 import { SeededRng, createRandomSeed } from '../core/rng';
 import { generateRoomGraph, getAvailableRooms, validateRoomGraph } from '../engine/rooms/roomGraph';
 import { rollItem, rollRoomRewards } from '../engine/items/itemGenerator';
+import { createDefaultMeta, getMetaInventoryCapacity, getMetaSecureSlots, getMetaStatBonuses, getMetaUpgrade, getMetaUpgradeCost, getMetaUpgradeLevel, normalizeMetaProgression, PREPARED_CAPACITY, STASH_CAPACITY, unlockNextBiome, isBiomeUnlocked, type MetaProgression, type MetaUpgradeId } from '../meta/metaProgression';
 
 export type StoreListener = (state: Readonly<GameState>) => void;
 export type EventChoice = 'blood-price' | 'moss-blessing' | 'ancient-cache';
@@ -31,16 +35,18 @@ function buildEnemy(definitionId: string, id: string, x: number, y: number): Ene
   };
 }
 
-function createRoomEnemies(room: RoomNode, width: number, height: number, tileSize: number): Enemy[] {
+function createRoomEnemies(room: RoomNode, width: number, height: number, tileSize: number, biomeIndex: number): Enemy[] {
+  const content = getBiomeDefinition(biomeIndex).combatContent;
+  if (!content) throw new Error(`Combat content for ${getBiomeDefinition(biomeIndex).name} has not shipped yet.`);
   const cx = width * tileSize * 0.5;
   const cy = height * tileSize * 0.5;
   if (room.type === 'combat') {
-    const first = room.id === 'path-a' ? 'mossboundSentinel' : 'rotling';
-    const second = room.id === 'path-a' ? 'briarStalker' : 'mossboundSentinel';
+    const first = content.normalEnemyIds[room.id === 'path-a' ? 0 : 1];
+    const second = content.normalEnemyIds[room.id === 'path-a' ? 2 : 0] ?? content.normalEnemyIds[1];
     return [buildEnemy(first, `${room.id}-enemy-a`, cx + 190, cy - 90), buildEnemy(second, `${room.id}-enemy-b`, cx - 210, cy + 110)];
   }
-  if (room.type === 'elite') return [buildEnemy('thornMauler', `${room.id}-elite`, cx + 210, cy - 40)];
-  if (room.type === 'boss') return [buildEnemy('hollowWarden', `${room.id}-boss`, cx + 215, cy - 35)];
+  if (room.type === 'elite') return [buildEnemy(content.eliteEnemyId, `${room.id}-elite`, cx + 210, cy - 40)];
+  if (room.type === 'boss') return [buildEnemy(content.bossEnemyId, `${room.id}-boss`, cx + 215, cy - 35)];
   return [];
 }
 
@@ -48,44 +54,26 @@ function allEquipmentItems(equipment: EquipmentState): ItemInstance[] {
   return Object.values(equipment).filter((item): item is ItemInstance => item !== null);
 }
 
-function itemMods(item: ItemInstance): Partial<Record<StatId, number>> {
-  const base = BASE_ITEMS[item.baseId];
-  if (!base) return {};
+function calculateEquipmentStats(equipment: EquipmentState, characterId: CharacterId = DEFAULT_CHARACTER_ID, meta: Readonly<MetaProgression> = createDefaultMeta(), level = 1): Pick<Player, 'maxHp' | 'armor' | 'attack' | 'critChance' | 'critMultiplier'> {
   const totals: Partial<Record<StatId, number>> = {};
-  const apply = (mods: readonly { stat: StatId; value: number; percent?: boolean }[]): void => {
-    for (const mod of mods) totals[mod.stat] = (totals[mod.stat] ?? 0) + mod.value;
-  };
-  apply(base.baseStats);
-  for (const affixId of item.affixIds) {
-    const affix = AFFIXES.find((candidate) => candidate.id === affixId);
-    if (affix) apply(affix.mods);
-  }
-  if (item.curseId) {
-    const curse = CURSES.find((candidate) => candidate.id === item.curseId);
-    if (curse) apply(curse.mods);
-  }
-  return totals;
-}
-
-function calculateEquipmentStats(equipment: EquipmentState, characterId: CharacterId = DEFAULT_CHARACTER_ID): Pick<Player, 'maxHp' | 'armor' | 'attack' | 'critChance' | 'critMultiplier'> {
-  const totals: Partial<Record<StatId, number>> = {};
-  const base = getCharacterDefinition(characterId).baseStats;
+  const base = getCharacterStatsAtLevel(characterId, level);
   for (const item of allEquipmentItems(equipment)) {
-    const mods = itemMods(item);
+    const mods = getItemStatMods(item);
     for (const stat of Object.keys(mods) as StatId[]) totals[stat] = (totals[stat] ?? 0) + (mods[stat] ?? 0);
   }
+  const permanent = getMetaStatBonuses(meta);
   return {
-    maxHp: Math.max(1, base.maxHp + (totals.maxHp ?? 0)),
-    armor: Math.max(0, base.armor + (totals.armor ?? 0)),
-    attack: Math.max(1, base.attack + (totals.attack ?? 0)),
+    maxHp: Math.max(1, base.maxHp + permanent.maxHp + (totals.maxHp ?? 0)),
+    armor: Math.max(0, base.armor + permanent.armor + (totals.armor ?? 0)),
+    attack: Math.max(1, base.attack + permanent.attack + (totals.attack ?? 0)),
     critChance: Math.max(0, Math.min(0.75, base.critChance + (totals.critChance ?? 0))),
     critMultiplier: Math.max(1, base.critMultiplier + (totals.critMultiplier ?? 0)),
   };
 }
 
-function withEquipmentStats(player: Player, equipment: EquipmentState, preserveRatio = true): Player {
+function withEquipmentStats(player: Player, equipment: EquipmentState, preserveRatio = true, meta: Readonly<MetaProgression> = createDefaultMeta()): Player {
   const characterId = isCharacterId(player.characterId) ? player.characterId : DEFAULT_CHARACTER_ID;
-  const nextStats = calculateEquipmentStats(equipment, characterId);
+  const nextStats = calculateEquipmentStats(equipment, characterId, meta, player.level);
   const oldRatio = player.maxHp > 0 ? player.hp / player.maxHp : 1;
   const maxHp = nextStats.maxHp;
   return {
@@ -94,21 +82,50 @@ function withEquipmentStats(player: Player, equipment: EquipmentState, preserveR
   };
 }
 
-function makeCheckpoint(seed: number, player: Player, equipment: EquipmentState): BiomeCheckpoint {
+function makeCheckpoint(seed: number, player: Player, equipment: EquipmentState, biomeIndex: number): BiomeCheckpoint {
+  const biome = getBiomeDefinition(biomeIndex);
   return {
-    biomeIndex: 1,
+    biomeIndex: biome.index,
     playerSnapshot: { hp: player.hp, maxHp: player.maxHp, armor: player.armor, attack: player.attack, critChance: player.critChance, critMultiplier: player.critMultiplier, level: player.level, characterId: isCharacterId(player.characterId) ? player.characterId : DEFAULT_CHARACTER_ID },
     equipment: structuredClone(equipment),
     seed,
   };
 }
 
+
+function grantXp(run: RunState, player: Player, xpGain: number, equipment: EquipmentState, meta: Readonly<MetaProgression>): { run: RunState; player: Player; levelsGained: number } {
+  const xp = run.xp + Math.max(0, Math.floor(xpGain));
+  const level = getLevelFromTotalXp(xp);
+  const levelsGained = Math.max(0, level - player.level);
+  if (levelsGained === 0) return { run: { ...run, xp }, player, levelsGained: 0 };
+  const levelled = withEquipmentStats({ ...player, level }, equipment, true, meta);
+  const playerAfterLevelUp = { ...levelled, hp: Math.min(levelled.maxHp, levelled.hp + 10 * levelsGained) };
+  return {
+    run: { ...run, xp, lastMessage: `${player.name} reached level ${level}.` },
+    player: playerAfterLevelUp,
+    levelsGained,
+  };
+}
+
 export class GameStore {
   private state: GameState;
+  private meta: MetaProgression = createDefaultMeta();
+  private terrainHazardAccumulator = 0;
+  private terrainHazardKind: 'scorched' | 'bog' | null = null;
   private readonly listeners = new Set<StoreListener>();
 
   constructor(seed: number) { this.state = createInitialState(seed); }
   getState(): Readonly<GameState> { return this.state; }
+  getMeta(): Readonly<MetaProgression> { return this.meta; }
+  restoreMeta(value: unknown): void {
+    this.meta = normalizeMetaProgression(value);
+    const player = withEquipmentStats(this.state.player, this.state.run.equipment, true, this.meta);
+    const checkpointCharacterId = isCharacterId(this.state.run.checkpoint.playerSnapshot.characterId) ? this.state.run.checkpoint.playerSnapshot.characterId : DEFAULT_CHARACTER_ID;
+    const checkpointBase = createCharacterPlayer(checkpointCharacterId, { x: 0, y: 0 }, this.state.run.checkpoint.playerSnapshot.level);
+    const checkpointPlayer = withEquipmentStats(checkpointBase, this.state.run.checkpoint.equipment, false, this.meta);
+    const snapshot = { hp: checkpointPlayer.hp, maxHp: checkpointPlayer.maxHp, armor: checkpointPlayer.armor, attack: checkpointPlayer.attack, critChance: checkpointPlayer.critChance, critMultiplier: checkpointPlayer.critMultiplier, level: checkpointBase.level, characterId: checkpointCharacterId };
+    this.commit({ ...this.state, player, run: { ...this.state.run, checkpoint: { ...this.state.run.checkpoint, playerSnapshot: snapshot }, inventoryCapacity: getMetaInventoryCapacity(this.meta) } });
+  }
   subscribe(listener: StoreListener): () => void { this.listeners.add(listener); listener(this.state); return () => this.listeners.delete(listener); }
   restore(state: GameState): void {
     const validation = validateRoomGraph(state.run.rooms);
@@ -124,7 +141,7 @@ export class GameStore {
       resonance: Number.isFinite(state.player.resonance) ? Math.max(0, Math.min(100, state.player.resonance ?? 0)) : 0,
       specialUsedThisRoom: state.player.specialUsedThisRoom === true,
     };
-    const playerWithEquipment = withEquipmentStats(normalizedPlayer, state.run.equipment, true);
+    const playerWithEquipment = withEquipmentStats(normalizedPlayer, state.run.equipment, true, this.meta);
     const player = state.player.hp <= 0 ? { ...playerWithEquipment, hp: 0 } : playerWithEquipment;
     const oldSnapshot = state.run.checkpoint.playerSnapshot;
     const checkpointCharacterId = isCharacterId(oldSnapshot.characterId) ? oldSnapshot.characterId : characterId;
@@ -133,7 +150,7 @@ export class GameStore {
       hp: oldSnapshot.hp,
       maxHp: oldSnapshot.maxHp,
     };
-    const checkpointPlayer = withEquipmentStats(checkpointBase, state.run.checkpoint.equipment, true);
+    const checkpointPlayer = withEquipmentStats(checkpointBase, state.run.checkpoint.equipment, true, this.meta);
     const snapshot = {
       hp: checkpointPlayer.hp,
       maxHp: checkpointPlayer.maxHp,
@@ -144,9 +161,18 @@ export class GameStore {
       level: oldSnapshot.level,
       characterId: checkpointCharacterId,
     };
-    this.commit({ ...state, player, run: { ...state.run, checkpoint: { ...state.run.checkpoint, playerSnapshot: snapshot } } });
+    const biome = getBiomeDefinition(state.run.biomeIndex);
+    const normalizedMap = { ...state.map, biomeId: state.map.biomeId ?? biome.id };
+    this.commit({ ...state, map: normalizedMap, player, run: { ...state.run, inventoryCapacity: getMetaInventoryCapacity(this.meta), securedThisRun: state.run.securedThisRun ?? 0, checkpoint: { ...state.run.checkpoint, playerSnapshot: snapshot } } });
   }
-  newRun(seed = createRandomSeed(), characterId: CharacterId = DEFAULT_CHARACTER_ID): void { this.commit(createInitialState(seed, characterId)); }
+  newRun(seed = createRandomSeed(), characterId: CharacterId = DEFAULT_CHARACTER_ID, biomeIndex = STARTING_BIOME_INDEX): void {
+    if (!isBiomeUnlocked(this.meta, biomeIndex)) throw new Error(`Biome ${biomeIndex} is still sealed. Defeat the previous biome boss first.`);
+    const prepared = [...this.meta.preparedItems].slice(0, PREPARED_CAPACITY);
+    this.meta = { ...this.meta, preparedItems: [], totalRuns: this.meta.totalRuns + 1 };
+    const state = createInitialState(seed, characterId, this.meta, biomeIndex);
+    const run: RunState = { ...state.run, inventory: prepared.slice(0, state.run.inventoryCapacity), inventoryCapacity: getMetaInventoryCapacity(this.meta), securedThisRun: 0, lastMessage: prepared.length ? `${prepared.length} prepared relic${prepared.length === 1 ? '' : 's'} carried into the expedition.` : state.run.lastMessage };
+    this.commit({ ...state, run });
+  }
   setPaused(paused: boolean): void { this.commit({ ...this.state, paused }); }
   setPlayer(player: Player, notify = true): void {
     const next = { ...this.state, player };
@@ -159,9 +185,9 @@ export class GameStore {
     if (notify) this.commit(next); else this.state = next;
   }
 
-  applyRealtimeEnemyHit(enemyId: string, multiplier: number, damageMultiplier = 1, status?: { id: StatusId; stacks: number; duration: number }): void {
+  applyRealtimeEnemyHit(enemyId: string, multiplier: number, damageMultiplier = 1, status?: { id: StatusId; stacks: number; duration: number }): { damage: number; critical: boolean; position: { x: number; y: number }; defeated: boolean } | null {
     const enemy = this.state.enemies.find((candidate) => candidate.id === enemyId && candidate.hp > 0);
-    if (!enemy || this.state.paused || this.state.run.status !== 'active') return;
+    if (!enemy || this.state.paused || this.state.run.status !== 'active') return null;
     const rng = new SeededRng(this.state.rngState);
     const damage = calculateDamage(this.state.player, enemy, rng, multiplier * damageMultiplier);
     let damagedEnemy = damage.target;
@@ -171,10 +197,18 @@ export class GameStore {
     if (damagedEnemy.hp <= 0) {
       const poisonSpread = spreadPoisonOnDeath(damagedEnemy, enemies, this.state.map.tileSize);
       enemies = [...poisonSpread.enemies];
-      const drops = rollRoomRewards(rng, this.currentRoom().type, damagedEnemy.tier);
-      const xpGain = damagedEnemy.tier === 'boss' ? 180 : damagedEnemy.tier === 'elite' ? 70 : 24;
-      run = { ...run, pendingLoot: [...run.pendingLoot, ...drops], xp: run.xp + xpGain, kills: run.kills + 1,
-        lastMessage: `${damagedEnemy.name} defeated. ${drops.length ? 'A reward has fallen.' : 'No equipment found.'}` };
+      const drops = rollRoomRewards(rng, this.currentRoom().type, damagedEnemy.tier, this.getCurrentItemLevel(damagedEnemy.tier), this.state.run.biomeIndex);
+      const xpGain = this.getEnemyXpReward(damagedEnemy.tier);
+      const reward = grantXp(run, this.state.player, xpGain, this.state.run.equipment, this.meta);
+      run = { ...reward.run, pendingLoot: [...reward.run.pendingLoot, ...drops], kills: reward.run.kills + 1,
+        lastMessage: `${damagedEnemy.name} defeated · +${xpGain} XP${reward.levelsGained ? ` · LEVEL ${reward.player.level}` : ''}. ${drops.length ? 'A reward has fallen.' : 'No equipment found.'}` };
+      const livingAfterReward = enemies.filter((candidate) => candidate.hp > 0);
+      const nextState = { ...this.state, player: reward.player, enemies, run, rngState: rng.getState() };
+      const combat = livingAfterReward.length === 0 ? null : this.state.combat && !livingAfterReward.some((candidate) => candidate.id === this.state.combat?.enemyId) && livingAfterReward[0] ? { ...this.state.combat, enemyId: livingAfterReward[0].id } : this.state.combat;
+      let finalState: GameState = { ...nextState, combat };
+      if (livingAfterReward.length === 0) finalState = this.clearCurrentRoom(finalState);
+      this.commit(finalState);
+      return { damage: damage.damage, critical: damage.critical, position: enemy.position, defeated: damagedEnemy.hp <= 0 };
     }
     const living = enemies.filter((candidate) => candidate.hp > 0);
     let combat = this.state.combat;
@@ -183,11 +217,12 @@ export class GameStore {
     let next: GameState = { ...this.state, enemies, combat, run, rngState: rng.getState() };
     if (living.length === 0) next = this.clearCurrentRoom(next);
     this.commit(next);
+    return { damage: damage.damage, critical: damage.critical, position: enemy.position, defeated: damagedEnemy.hp <= 0 };
   }
 
-  applyRealtimePlayerHit(enemyId: string, multiplier: number, status?: { id: StatusId; stacks: number; duration: number }): void {
+  applyRealtimePlayerHit(enemyId: string, multiplier: number, status?: { id: StatusId; stacks: number; duration: number }): { damage: number; critical: boolean; position: { x: number; y: number } } | null {
     const enemy = this.state.enemies.find((candidate) => candidate.id === enemyId && candidate.hp > 0);
-    if (!enemy || this.state.paused || this.state.player.hp <= 0) return;
+    if (!enemy || this.state.paused || this.state.player.hp <= 0) return null;
     const rng = new SeededRng(this.state.rngState);
     const damageResult = calculateDamage(enemy, this.state.player, rng, multiplier);
     const characterId = isCharacterId(this.state.player.characterId) ? this.state.player.characterId : DEFAULT_CHARACTER_ID;
@@ -196,15 +231,39 @@ export class GameStore {
     const guardedDamage = this.state.player.guarding ? Math.max(1, Math.ceil(passiveAdjusted * 0.45)) : passiveAdjusted;
     let player: Player = { ...damageResult.target, hp: Math.max(0, this.state.player.hp - guardedDamage), guarding: this.state.player.guarding };
     if (status) player = applyStatus(player, status.id, status.stacks, status.duration, enemy.id);
-    const currentCombat = this.state.combat ?? { enemyId, turn: 0, log: [], result: null as 'victory' | 'defeat' | null };
+    const currentCombat = this.state.combat ?? { enemyId, log: [], result: null as 'victory' | 'defeat' | null };
     const combat = player.hp <= 0 ? { ...currentCombat, result: 'defeat' as const, log: [...currentCombat.log, `${player.name} has fallen.`].slice(-8) } : currentCombat;
     this.commit({ ...this.state, player, combat, paused: player.hp <= 0, rngState: rng.getState() });
+    return { damage: guardedDamage, critical: damageResult.critical, position: this.state.player.position };
+  }
+
+  tickTerrainHazard(deltaSeconds: number): { damage: number; tile: 'scorched' | 'bog' } | null {
+    const combat = this.state.combat;
+    if (this.state.paused || !combat || combat.result || this.state.run.status !== 'active' || this.state.player.hp <= 0) {
+      this.terrainHazardAccumulator = 0; this.terrainHazardKind = null; return null;
+    }
+    const tileX = Math.floor(this.state.player.position.x / this.state.map.tileSize);
+    const tileY = Math.floor(this.state.player.position.y / this.state.map.tileSize);
+    const tile = getTile(this.state.map, tileX, tileY);
+    if (tile !== 'scorched' && tile !== 'bog') { this.terrainHazardAccumulator = 0; this.terrainHazardKind = null; return null; }
+    if (this.terrainHazardKind !== tile) { this.terrainHazardKind = tile; this.terrainHazardAccumulator = 0; }
+    this.terrainHazardAccumulator += Math.max(0, Math.min(deltaSeconds, 0.05));
+    const interval = tile === 'scorched' ? 1.15 : 1.55;
+    if (this.terrainHazardAccumulator < interval) return null;
+    this.terrainHazardAccumulator -= interval;
+    const damage = tile === 'scorched' ? 3 : 2;
+    const player = { ...this.state.player, hp: Math.max(0, this.state.player.hp - damage) };
+    const nextCombat: CombatState = player.hp <= 0
+      ? { ...combat, result: 'defeat', log: [...combat.log, tile === 'scorched' ? 'The slag burns through your guard.' : 'The mire draws the last of your strength.'].slice(-8) }
+      : combat;
+    this.commit({ ...this.state, player, combat: nextCombat, paused: player.hp <= 0 });
+    return { damage, tile };
   }
 
   tickActionStatuses(): void {
     if (this.state.player.statuses.length === 0 && this.state.enemies.every((enemy) => enemy.statuses.length === 0 || enemy.hp <= 0)) return;
     const playerTick = tickStatuses(this.state.player);
-    const player = playerTick.combatant as Player;
+    let player = playerTick.combatant as Player;
     const enemiesAtTickStart = [...this.state.enemies];
     let enemies: Enemy[] = [...enemiesAtTickStart];
     let run = this.state.run;
@@ -218,10 +277,12 @@ export class GameStore {
       enemies[index] = updated;
       if (updated.hp <= 0 && original.hp > 0) {
         if ((tick.damageByStatus.poison ?? 0) > 0) poisonDeaths.push(updated);
-        const drops = rollRoomRewards(rng, this.currentRoom().type, updated.tier);
-        const xpGain = updated.tier === 'boss' ? 180 : updated.tier === 'elite' ? 70 : 24;
-        run = { ...run, pendingLoot: [...run.pendingLoot, ...drops], xp: run.xp + xpGain, kills: run.kills + 1,
-          lastMessage: `${updated.name} succumbed to its wounds.` };
+        const drops = rollRoomRewards(rng, this.currentRoom().type, updated.tier, this.getCurrentItemLevel(updated.tier), this.state.run.biomeIndex);
+        const xpGain = this.getEnemyXpReward(updated.tier);
+        const reward = grantXp(run, player, xpGain, this.state.run.equipment, this.meta);
+        player = reward.player;
+        run = { ...reward.run, pendingLoot: [...reward.run.pendingLoot, ...drops], kills: reward.run.kills + 1,
+          lastMessage: `${updated.name} succumbed to its wounds · +${xpGain} XP${reward.levelsGained ? ` · LEVEL ${reward.player.level}` : ''}.` };
       }
     }
     // Apply spreads after every enemy has taken its tick so fresh poison cannot tick immediately.
@@ -234,7 +295,7 @@ export class GameStore {
     let combat = currentCombat;
     if (player.hp <= 0) {
       const lastEnemyId = currentCombat?.enemyId ?? enemiesAtTickStart[0]?.id;
-      if (lastEnemyId) combat = { enemyId: lastEnemyId, turn: 0, log: [...(currentCombat?.log ?? []), `${player.name} has fallen.`].slice(-8), result: 'defeat' as const };
+      if (lastEnemyId) combat = { enemyId: lastEnemyId, log: [...(currentCombat?.log ?? []), `${player.name} has fallen.`].slice(-8), result: 'defeat' as const };
     } else if (living.length === 0) combat = null;
     else if (combat && !living.some((candidate) => candidate.id === combat?.enemyId) && living[0]) combat = { ...combat, enemyId: living[0].id };
     let next: GameState = { ...this.state, player, enemies, run, combat, paused: player.hp <= 0, rngState: rng.getState() };
@@ -251,35 +312,10 @@ export class GameStore {
   startCombat(enemyId: string): void {
     const enemy = this.state.enemies.find((candidate) => candidate.id === enemyId && candidate.hp > 0);
     if (!enemy || this.state.combat || this.state.run.status !== 'active') return;
-    const combat: CombatState = { enemyId, turn: 0, log: [`${enemy.name} has entered striking distance.`], result: null };
+    const combat: CombatState = { enemyId, log: [`${enemy.name} has entered striking distance.`], result: null };
     this.commit({ ...this.state, paused: false, combat });
   }
 
-  performCombatAction(action: PlayerActionId): void {
-    const combat = this.state.combat;
-    if (!combat || combat.result || this.state.paused) return;
-    const enemy = this.state.enemies.find((candidate) => candidate.id === combat.enemyId);
-    if (!enemy || enemy.hp <= 0) return;
-
-    const rng = new SeededRng(this.state.rngState);
-    const resolution = resolvePlayerAction(this.state.player, enemy, combat, action, rng);
-    let enemies = this.state.enemies.map((candidate) => candidate.id === enemy.id ? resolution.enemy : candidate);
-    let nextCombat = resolution.combat;
-    if (resolution.poisonDeath) {
-      const spread = spreadPoisonOnDeath(resolution.enemy, enemies, this.state.map.tileSize);
-      enemies = [...spread.enemies];
-      if (spread.infectedIds.length > 0) nextCombat = { ...nextCombat, log: [...nextCombat.log, `Poison spreads to ${spread.infectedIds.length} nearby enemy.`].slice(-8) };
-    }
-
-    let run = this.state.run;
-    if (resolution.enemy.hp <= 0 && enemy.hp > 0) {
-      const drops = rollRoomRewards(rng, this.currentRoom().type, resolution.enemy.tier);
-      const xpGain = resolution.enemy.tier === 'boss' ? 180 : resolution.enemy.tier === 'elite' ? 70 : 24;
-      run = { ...run, pendingLoot: [...run.pendingLoot, ...drops], xp: run.xp + xpGain, kills: run.kills + 1,
-        lastMessage: `${resolution.enemy.name} defeated. ${drops.length ? 'A reward has fallen.' : 'No equipment found.'}` };
-    }
-    this.commit({ ...this.state, player: resolution.player, enemies, combat: nextCombat, run, rngState: rng.getState() });
-  }
 
   closeVictory(): void {
     if (this.state.combat?.result !== 'victory') return;
@@ -295,11 +331,14 @@ export class GameStore {
   }
 
   resetToCheckpoint(): void {
+    this.terrainHazardAccumulator = 0; this.terrainHazardKind = null;
+    this.meta = { ...this.meta, totalDeaths: this.meta.totalDeaths + 1 };
     const seedRng = new SeededRng(this.state.rngState ^ 0x9e3779b9);
     const seed = (seedRng.next() * 0xffffffff) >>> 0;
     const checkpoint = { ...this.state.run.checkpoint, seed };
     const rooms = generateRoomGraph(seed);
-    const map = createDemoMap(rooms[0]?.seed ?? seed);
+    const map = createDemoMap(rooms[0]?.seed ?? seed, checkpoint.biomeIndex);
+    const biome = getBiomeDefinition(checkpoint.biomeIndex);
     const equipment = structuredClone(checkpoint.equipment);
     const p = checkpoint.playerSnapshot;
     const player: Player = {
@@ -307,10 +346,10 @@ export class GameStore {
       hp: p.maxHp, maxHp: p.maxHp, armor: p.armor, attack: p.attack, critChance: p.critChance, critMultiplier: p.critMultiplier,
     };
     const run: RunState = {
-      ...this.state.run, runId: `run-${seed.toString(16)}`, status: 'active', rooms, currentRoomId: 'start', inventory: [], equipment,
-      pendingLoot: [], gold: 0, xp: 0, kills: 0, checkpoint, lastMessage: 'The path folds back to the biome checkpoint. Unsecured items have been lost.',
+      ...this.state.run, runId: `run-${seed.toString(16)}`, biomeIndex: biome.index, biomeName: biome.name, status: 'active', rooms, currentRoomId: 'start', inventory: [], equipment,
+      pendingLoot: [], gold: 0, xp: 0, kills: 0, checkpoint, inventoryCapacity: getMetaInventoryCapacity(this.meta), securedThisRun: 0, lastMessage: 'The path folds back to the biome checkpoint. Unsecured items have been lost.',
     };
-    const nextPlayer = withEquipmentStats(player, equipment, false);
+    const nextPlayer = withEquipmentStats(player, equipment, false, this.meta);
     this.commit({ paused: false, seed, rngState: seed, map, player: nextPlayer, enemies: [], combat: null, run });
   }
 
@@ -320,25 +359,26 @@ export class GameStore {
   }
 
   enterRoom(roomId: string): void {
+    this.terrainHazardAccumulator = 0; this.terrainHazardKind = null;
     if (this.state.combat || this.state.run.status !== 'active') return;
     const available = getAvailableRooms(this.state.run.rooms, this.state.run.currentRoomId);
     const target = available.find((room) => room.id === roomId);
     if (!target) return;
-    const map = createDemoMap(target.seed);
+    const map = createDemoMap(target.seed, this.state.run.biomeIndex);
     const rooms = this.state.run.rooms.map((room) => room.id === target.id ? { ...room, visited: true } : room);
     const run: RunState = { ...this.state.run, rooms, currentRoomId: target.id, pendingLoot: [], lastMessage: `Entered ${target.type.toUpperCase()} room.` };
-    const enemies = createRoomEnemies(target, map.width, map.height, map.tileSize);
+    const enemies = createRoomEnemies(target, map.width, map.height, map.tileSize, this.state.run.biomeIndex);
     const player = { ...this.state.player, position: { x: map.width * map.tileSize * 0.5, y: map.height * map.tileSize * 0.5 }, guarding: false, specialUsedThisRoom: false };
     let next: GameState = { ...this.state, map, player, enemies, combat: null, run, seed: target.seed, rngState: target.seed };
 
     if (target.type === 'treasure') {
       const rng = new SeededRng(target.seed);
-      const loot = rollRoomRewards(rng, 'treasure');
-      next = { ...next, run: { ...run, pendingLoot: loot, lastMessage: 'An untouched cache rests beneath the roots.' }, rngState: rng.getState() };
+      const loot = rollRoomRewards(rng, 'treasure', undefined, getBiomeDefinition(this.state.run.biomeIndex).minimumItemLevel, this.state.run.biomeIndex);
+      next = { ...next, run: { ...run, pendingLoot: loot, lastMessage: this.state.run.biomeIndex === 2 ? 'An untouched cache lies beneath the forge slag.' : this.state.run.biomeIndex === 3 ? 'A sealed cache rests beneath the silt.' : 'An untouched cache rests beneath the roots.' }, rngState: rng.getState() };
     } else if (target.type === 'rest') {
-      next = { ...next, run: { ...run, lastMessage: 'A quiet sanctuary. Recover before the next passage.' } };
+      next = { ...next, run: { ...run, lastMessage: `A quiet refuge in ${getBiomeDefinition(this.state.run.biomeIndex).name}. Recover before the next passage.` } };
     } else if (target.type === 'event') {
-      next = { ...next, run: { ...run, lastMessage: 'A whisper rises from the old stones. Choose what you are willing to trade.' } };
+      next = { ...next, run: { ...run, lastMessage: this.state.run.biomeIndex === 2 ? 'A furnace whisper offers power at a cost.' : this.state.run.biomeIndex === 3 ? 'A drowned voice offers a bargain from below.' : 'A whisper rises from the old stones. Choose what you are willing to trade.' } };
     }
     if (enemies.length === 0 && target.type !== 'treasure' && target.type !== 'rest' && target.type !== 'event') next = this.clearCurrentRoom(next);
     this.commit(next);
@@ -368,7 +408,7 @@ export class GameStore {
     const inventory = this.state.run.inventory.filter((candidate) => candidate.uid !== uid);
     if (previous) inventory.push(previous);
     const run = { ...this.state.run, inventory, equipment, lastMessage: `${definition.name} equipped.` };
-    const player = withEquipmentStats(this.state.player, equipment, true);
+    const player = withEquipmentStats(this.state.player, equipment, true, this.meta);
     this.commit({ ...this.state, player, run });
   }
 
@@ -377,7 +417,7 @@ export class GameStore {
     if (!item || this.state.run.inventory.length >= this.state.run.inventoryCapacity) return;
     const equipment = { ...this.state.run.equipment, [slot]: null } as EquipmentState;
     const inventory = [...this.state.run.inventory, item];
-    const player = withEquipmentStats(this.state.player, equipment, true);
+    const player = withEquipmentStats(this.state.player, equipment, true, this.meta);
     this.commit({ ...this.state, player, run: { ...this.state.run, inventory, equipment, lastMessage: 'Equipment moved to inventory.' } });
   }
 
@@ -396,10 +436,11 @@ export class GameStore {
       player = { ...player, hp: Math.max(1, player.hp - 15) };
       run = { ...run, gold: run.gold + 30, lastMessage: 'The briars take their price. You gain 30 gold.' };
     } else if (choice === 'moss-blessing') {
+      const offered = Math.min(10, run.gold);
       player = { ...player, hp: Math.min(player.maxHp, player.hp + 22) };
-      run = { ...run, gold: Math.max(0, run.gold - 10), lastMessage: 'A green light mends your wounds. 10 gold was offered.' };
+      run = { ...run, gold: run.gold - offered, lastMessage: offered > 0 ? `A green light mends your wounds. ${offered} gold was offered.` : 'A green light mends your wounds.' };
     } else {
-      run = { ...run, pendingLoot: [...run.pendingLoot, rollItem(rng, 1, 'uncommon', 0)], lastMessage: 'The old stones reveal a modest relic.' };
+      run = { ...run, pendingLoot: [...run.pendingLoot, rollItem(rng, Math.max(1, getBiomeDefinition(this.state.run.biomeIndex).minimumItemLevel), 'uncommon', 0, this.state.run.biomeIndex)], lastMessage: 'The old stones reveal a modest relic.' };
     }
     let next: GameState = { ...this.state, player, run, rngState: rng.getState() };
     if (choice !== 'ancient-cache') next = this.clearCurrentRoom(next);
@@ -413,12 +454,84 @@ export class GameStore {
     this.commit(next);
   }
 
+  purchaseRestRelic(): { ok: boolean; message: string } {
+    if (this.currentRoom().type !== 'rest' || this.currentRoom().cleared) return { ok: false, message: 'The merchant is no longer here.' };
+    if (this.state.run.gold < 55) return { ok: false, message: 'You need 55 gold for the merchant relic.' };
+    if (this.state.run.inventory.length >= this.state.run.inventoryCapacity) return { ok: false, message: 'Your pack is full. Make room before purchasing.' };
+    const rng = new SeededRng(this.state.rngState);
+    const level = Math.max(2, getBiomeDefinition(this.state.run.biomeIndex).minimumItemLevel);
+    const item = rollItem(rng, level, 'rare', 0.04, this.state.run.biomeIndex);
+    const run = { ...this.state.run, gold: this.state.run.gold - 55, inventory: [...this.state.run.inventory, item], lastMessage: 'A rare relic was purchased from the wandering merchant.' };
+    const next = this.clearCurrentRoom({ ...this.state, run, rngState: rng.getState() });
+    this.commit(next);
+    return { ok: true, message: 'Rare relic purchased for 55 gold.' };
+  }
+
   abandonPendingLoot(): void {
     if (this.state.run.pendingLoot.length === 0) return;
     const room = this.currentRoom();
     let next: GameState = { ...this.state, run: { ...this.state.run, pendingLoot: [], lastMessage: 'Unclaimed relics were left behind.' } };
     if (room.type === 'treasure' || room.type === 'event') next = this.clearCurrentRoom(next);
     this.commit(next);
+  }
+
+  secureInventoryItem(uid: string): { ok: boolean; message: string } {
+    if (this.state.combat && !this.state.combat.result) return { ok: false, message: 'Relics can only be secured after the encounter.' };
+    const item = this.state.run.inventory.find((candidate) => candidate.uid === uid);
+    if (!item) return { ok: false, message: 'That relic is no longer in your pack.' };
+    if (this.meta.stash.length >= STASH_CAPACITY) return { ok: false, message: 'The persistent stash is full.' };
+    const used = this.state.run.securedThisRun ?? 0;
+    const allowance = getMetaSecureSlots(this.meta);
+    if (used >= allowance) return { ok: false, message: `All ${allowance} secure slots for this expedition have been used.` };
+    this.meta = { ...this.meta, stash: [...this.meta.stash, item] };
+    const inventory = this.state.run.inventory.filter((candidate) => candidate.uid !== uid);
+    const run = { ...this.state.run, inventory, securedThisRun: used + 1, lastMessage: `${BASE_ITEMS[item.baseId]?.name ?? 'Relic'} secured in the Veil Sanctum.` };
+    this.commit({ ...this.state, run });
+    return { ok: true, message: `${BASE_ITEMS[item.baseId]?.name ?? 'Relic'} secured. It will survive a failed expedition.` };
+  }
+
+  prepareStashItem(uid: string): { ok: boolean; message: string } {
+    const item = this.meta.stash.find((candidate) => candidate.uid === uid);
+    if (!item) return { ok: false, message: 'That relic is not in the stash.' };
+    if (this.meta.preparedItems.length >= PREPARED_CAPACITY) return { ok: false, message: `Only ${PREPARED_CAPACITY} relics can be prepared for one expedition.` };
+    this.meta = { ...this.meta, stash: this.meta.stash.filter((candidate) => candidate.uid !== uid), preparedItems: [...this.meta.preparedItems, item] };
+    this.commit({ ...this.state, run: { ...this.state.run, lastMessage: `${BASE_ITEMS[item.baseId]?.name ?? 'Relic'} prepared for your next expedition.` } });
+    return { ok: true, message: 'Relic prepared for your next expedition.' };
+  }
+
+  returnPreparedItem(uid: string): { ok: boolean; message: string } {
+    const item = this.meta.preparedItems.find((candidate) => candidate.uid === uid);
+    if (!item) return { ok: false, message: 'That prepared relic was not found.' };
+    if (this.meta.stash.length >= STASH_CAPACITY) return { ok: false, message: 'The persistent stash is full.' };
+    this.meta = { ...this.meta, preparedItems: this.meta.preparedItems.filter((candidate) => candidate.uid !== uid), stash: [...this.meta.stash, item] };
+    this.commit({ ...this.state, run: { ...this.state.run, lastMessage: 'Relic returned to the persistent stash.' } });
+    return { ok: true, message: 'Relic returned to the stash.' };
+  }
+
+  purchaseMetaUpgrade(id: MetaUpgradeId): { ok: boolean; message: string } {
+    const definition = getMetaUpgrade(id);
+    const level = getMetaUpgradeLevel(this.meta, id);
+    const cost = getMetaUpgradeCost(id, level);
+    if (cost === null) return { ok: false, message: `${definition.name} is already at maximum rank.` };
+    if (this.meta.shards < cost) return { ok: false, message: `Not enough Veil Shards. ${cost} required.` };
+    this.meta = { ...this.meta, shards: this.meta.shards - cost, upgrades: { ...this.meta.upgrades, [id]: level + 1 } };
+    const player = withEquipmentStats(this.state.player, this.state.run.equipment, true, this.meta);
+    const snapshotCharacter = isCharacterId(this.state.run.checkpoint.playerSnapshot.characterId) ? this.state.run.checkpoint.playerSnapshot.characterId : DEFAULT_CHARACTER_ID;
+    const checkpointBase = createCharacterPlayer(snapshotCharacter, { x: 0, y: 0 }, this.state.run.checkpoint.playerSnapshot.level);
+    const checkpointPlayer = withEquipmentStats(checkpointBase, this.state.run.checkpoint.equipment, false, this.meta);
+    const checkpointSnapshot = { hp: checkpointPlayer.hp, maxHp: checkpointPlayer.maxHp, armor: checkpointPlayer.armor, attack: checkpointPlayer.attack, critChance: checkpointPlayer.critChance, critMultiplier: checkpointPlayer.critMultiplier, level: checkpointBase.level, characterId: snapshotCharacter };
+    const run = { ...this.state.run, inventoryCapacity: getMetaInventoryCapacity(this.meta), checkpoint: { ...this.state.run.checkpoint, playerSnapshot: checkpointSnapshot } };
+    this.commit({ ...this.state, player, run: { ...run, lastMessage: `${definition.name} improved to rank ${level + 1}.` } });
+    return { ok: true, message: `${definition.name} improved to rank ${level + 1}.` };
+  }
+
+  private getEnemyXpReward(tier: Enemy['tier']): number {
+    return getBiomeDefinition(this.state.run.biomeIndex).xpRewards[tier];
+  }
+
+  private getCurrentItemLevel(tier: Enemy['tier']): number {
+    const biome = getBiomeDefinition(this.state.run.biomeIndex);
+    return tier === 'boss' ? biome.bossItemLevel : tier === 'elite' ? biome.eliteItemLevel : biome.minimumItemLevel;
   }
 
   private currentRoom(): RoomNode { return this.currentRoomFrom(this.state); }
@@ -430,12 +543,25 @@ export class GameStore {
 
   private clearCurrentRoom(state: GameState): GameState {
     const room = this.currentRoomFrom(state);
+    if (room.cleared) return state;
     const rooms = state.run.rooms.map((candidate) => candidate.id === room.id ? { ...candidate, cleared: true } : candidate);
+    const biome = getBiomeDefinition(state.run.biomeIndex);
     const isBoss = room.type === 'boss';
+    const gainedShards = biome.rewards.shards[room.type];
+    const gainedGold = biome.rewards.gold[room.type];
+    const previousUnlocks = this.meta.unlockedBiomeIndices ?? [1];
+    this.meta = { ...this.meta, shards: this.meta.shards + gainedShards, totalRoomsCleared: this.meta.totalRoomsCleared + 1, totalBossesDefeated: this.meta.totalBossesDefeated + (isBoss ? 1 : 0) };
+    if (isBoss) this.meta = unlockNextBiome(this.meta, biome.index);
+    const nextBiome = isBoss ? BIOME_DEFINITIONS.find((candidate) => candidate.index === biome.index + 1) ?? null : null;
+    const unlockedNext = Boolean(nextBiome && !previousUnlocks.includes(nextBiome.index) && (this.meta.unlockedBiomeIndices ?? []).includes(nextBiome.index));
+    const bossName = ENEMY_DEFINITIONS[biome.combatContent.bossEnemyId]?.name ?? 'The Warden';
+    const completionMessage = isBoss
+      ? `${bossName} has fallen. ${biome.name} is free.${unlockedNext ? ` ${nextBiome?.name} is now unlocked.` : ''}`
+      : `${room.type.toUpperCase()} room cleared. The way forward is open.`;
     const run: RunState = {
       ...state.run, rooms, status: isBoss ? 'victory' : state.run.status,
-      gold: state.run.gold + (room.type === 'boss' ? 100 : room.type === 'elite' ? 35 : room.type === 'combat' ? 12 : 0),
-      lastMessage: isBoss ? 'The Hollow Warden has fallen. The Verdant Verge is free.' : `${room.type.toUpperCase()} room cleared. The way forward is open.`,
+      gold: state.run.gold + gainedGold,
+      lastMessage: `${completionMessage} +${gainedShards} Veil Shards.`,
     };
     return { ...state, run };
   }
@@ -443,23 +569,27 @@ export class GameStore {
   private commit(next: GameState): void { this.state = next; for (const listener of this.listeners) listener(this.state); }
 }
 
-export function createInitialState(seed: number, characterId: CharacterId = DEFAULT_CHARACTER_ID): GameState {
+export function createInitialState(seed: number, characterId: CharacterId = DEFAULT_CHARACTER_ID, meta: Readonly<MetaProgression> = createDefaultMeta(), biomeIndex = STARTING_BIOME_INDEX): GameState {
   const rooms = generateRoomGraph(seed);
   const validation = validateRoomGraph(rooms);
   if (!validation.valid) throw new Error(`Generated map failed validation: ${validation.errors.join(' ')}`);
   const start = rooms.find((room) => room.id === 'start');
   if (!start) throw new Error('Room graph has no start node.');
-  const map = createDemoMap(start.seed);
+  if (!isBiomeUnlocked(meta, biomeIndex)) throw new Error(`Biome ${biomeIndex} is locked.`);
+  const biome = getBiomeDefinition(biomeIndex);
+  if (!biome.combatContent) throw new Error(`Biome ${biome.name} has no combat content.`);
+  const map = createDemoMap(start.seed, biomeIndex);
   const position = { x: map.width * map.tileSize * 0.5, y: map.height * map.tileSize * 0.5 };
-  const starter: ItemInstance = { uid: 'starter-ironwood-blade', baseId: 'ironwoodBlade', rarity: 'common', itemLevel: 1, affixIds: [] };
+  const starterBaseId = biome.index === 2 ? 'basaltBreaker' : biome.index === 3 ? 'drownedEdge' : 'ironwoodBlade';
+  const starter: ItemInstance = { uid: `starter-${starterBaseId}`, baseId: starterBaseId, rarity: 'common', itemLevel: biome.minimumItemLevel, affixIds: [] };
   const equipment: EquipmentState = { ...EMPTY_EQUIPMENT, weapon: starter };
   const playerBase: Player = createCharacterPlayer(isCharacterId(characterId) ? characterId : DEFAULT_CHARACTER_ID, position);
-  const player = withEquipmentStats(playerBase, equipment, false);
-  const checkpoint = makeCheckpoint(seed, player, equipment);
+  const player = withEquipmentStats(playerBase, equipment, false, meta);
+  const checkpoint = makeCheckpoint(seed, player, equipment, biome.index);
   const run: RunState = {
-    runId: `run-${seed.toString(16)}`, biomeIndex: 1, biomeName: 'The Verdant Verge', status: 'active', rooms, currentRoomId: 'start',
-    inventory: [], equipment, pendingLoot: [], gold: 0, xp: 0, kills: 0, checkpoint, inventoryCapacity: 12,
-    lastMessage: 'The forest stirs. Choose a path from the sanctuary.',
+    runId: `run-${seed.toString(16)}`, biomeIndex: biome.index, biomeName: biome.name, status: 'active', rooms, currentRoomId: 'start',
+    inventory: [], equipment, pendingLoot: [], gold: 0, xp: 0, kills: 0, checkpoint, inventoryCapacity: getMetaInventoryCapacity(meta), securedThisRun: 0,
+    lastMessage: `The paths of ${biome.name} stir. Choose a route from the map.`,
   };
   return { paused: false, seed, rngState: seed >>> 0, map, player, enemies: [], combat: null, run };
 }
@@ -468,52 +598,44 @@ export function isValidRunState(value: unknown): value is GameState {
   if (!value || typeof value !== 'object') return false;
   const state = value as Partial<GameState>;
   const isFiniteNumber = (candidate: unknown): candidate is number => typeof candidate === 'number' && Number.isFinite(candidate);
-  const validItem = (candidate: unknown): candidate is ItemInstance => {
-    if (!candidate || typeof candidate !== 'object') return false;
-    const item = candidate as Partial<ItemInstance>;
-    const validRarities = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
-    const base = typeof item.baseId === 'string' ? BASE_ITEMS[item.baseId] : undefined;
-    return typeof item.uid === 'string' && item.uid.length > 0 && Boolean(base) &&
-      typeof item.rarity === 'string' && validRarities.includes(item.rarity) && isFiniteNumber(item.itemLevel) && item.itemLevel >= 1 &&
-      Array.isArray(item.affixIds) && new Set(item.affixIds).size === item.affixIds.length &&
-      item.affixIds.every((id) => {
-        const affix = typeof id === 'string' ? AFFIXES.find((candidate) => candidate.id === id) : undefined;
-        return Boolean(affix && base && affix.allowedSlots.includes(base.slot) && affix.minItemLevel <= item.itemLevel!);
-      }) &&
-      (item.curseId === undefined || (typeof item.curseId === 'string' && CURSES.some((curse) => curse.id === item.curseId)));
-  };
   if (!isFiniteNumber(state.seed) || !isFiniteNumber(state.rngState) || !state.player || !state.map || !state.run || !Array.isArray(state.enemies)) return false;
   const player = state.player;
   if (![player.hp, player.maxHp, player.armor, player.attack, player.critChance, player.critMultiplier, player.level, player.position?.x, player.position?.y].every(isFiniteNumber)) return false;
-  if (player.maxHp <= 0 || player.hp < 0 || player.hp > player.maxHp || player.critChance < 0 || player.critChance > 1) return false;
+  if (player.maxHp <= 0 || player.hp < 0 || player.hp > player.maxHp || player.critChance < 0 || player.critChance > 1 || !Number.isInteger(player.level) || player.level < 1 || player.level > 20) return false;
   if ((player.characterId !== undefined && !isCharacterId(player.characterId)) || (player.resonance !== undefined && (!isFiniteNumber(player.resonance) || player.resonance < 0 || player.resonance > 100)) || (player.specialUsedThisRoom !== undefined && typeof player.specialUsedThisRoom !== 'boolean')) return false;
   if (!isFiniteNumber(state.map.width) || !isFiniteNumber(state.map.height) || !isFiniteNumber(state.map.tileSize) || !Array.isArray(state.map.tiles)) return false;
   if (state.map.width <= 0 || state.map.height <= 0 || state.map.tileSize <= 0 || state.map.tiles.length !== state.map.width * state.map.height) return false;
-  if (!state.map.tiles.every((tile) => ['wall', 'floor', 'moss', 'water', 'stone'].includes(tile))) return false;
+  if (!state.map.tiles.every((tile) => ['wall', 'floor', 'moss', 'water', 'stone', 'iron', 'shale', 'scorched', 'shallow-water', 'deep-water', 'bog', 'reeds'].includes(tile))) return false;
+  if (state.map.biomeId !== undefined && typeof state.map.biomeId !== 'string') return false;
   const run = state.run;
-  if (typeof run.runId !== 'string' || !isFiniteNumber(run.biomeIndex) || run.biomeIndex < 1 || !['active', 'victory'].includes(run.status) || !Array.isArray(run.rooms)) return false;
+  if (typeof run.runId !== 'string' || !isFiniteNumber(run.biomeIndex) || run.biomeIndex < 1 || typeof run.biomeName !== 'string' || !['active', 'victory'].includes(run.status) || !Array.isArray(run.rooms)) return false;
+  try {
+    const runBiome = getBiomeDefinition(run.biomeIndex);
+    if (!runBiome.combatContent || (state.map.biomeId !== undefined && state.map.biomeId !== runBiome.id)) return false;
+  } catch { return false; }
   try { if (!validateRoomGraph(run.rooms).valid || !run.rooms.some((room) => room.id === run.currentRoomId)) return false; } catch { return false; }
   if (!run.rooms.every((room) => room && typeof room.id === 'string' && ['start', 'combat', 'elite', 'treasure', 'event', 'rest', 'boss'].includes(room.type) &&
     isFiniteNumber(room.x) && isFiniteNumber(room.y) && isFiniteNumber(room.seed) && Array.isArray(room.nextRoomIds) &&
     room.nextRoomIds.every((id: unknown) => typeof id === 'string') && typeof room.visited === 'boolean' && typeof room.cleared === 'boolean')) return false;
   if (!isFiniteNumber(run.gold) || !isFiniteNumber(run.xp) || !isFiniteNumber(run.kills) || typeof run.lastMessage !== 'string') return false;
-  if (!Array.isArray(run.inventory) || !Array.isArray(run.pendingLoot) || !run.inventory.every(validItem) || !run.pendingLoot.every(validItem)) return false;
-  if (!isFiniteNumber(run.inventoryCapacity) || run.inventoryCapacity < 1 || run.inventory.length > run.inventoryCapacity) return false;
+  if (!Array.isArray(run.inventory) || !Array.isArray(run.pendingLoot) || !run.inventory.every(isValidItemInstance) || !run.pendingLoot.every(isValidItemInstance)) return false;
+  if (!isFiniteNumber(run.inventoryCapacity) || run.inventoryCapacity < 1 || run.inventory.length > run.inventoryCapacity || (run.securedThisRun !== undefined && (!isFiniteNumber(run.securedThisRun) || !Number.isInteger(run.securedThisRun) || run.securedThisRun < 0 || run.securedThisRun > 4))) return false;
   const validEquipment = (equipment: unknown): equipment is EquipmentState => {
     if (!equipment || typeof equipment !== 'object' || !['weapon', 'armor', 'helm', 'gloves', 'boots', 'ring1', 'ring2', 'amulet'].every((slot) => slot in equipment)) return false;
     for (const slot of Object.keys(equipment) as EquipmentSlot[]) {
       const item = (equipment as EquipmentState)[slot];
       if (item === null) continue;
-      if (!validItem(item)) return false;
+      if (!isValidItemInstance(item)) return false;
       const itemSlot = BASE_ITEMS[item.baseId]?.slot;
       if (itemSlot !== (slot === 'ring1' || slot === 'ring2' ? 'ring' : slot)) return false;
     }
     return true;
   };
   if (!validEquipment(run.equipment)) return false;
-  if (!run.checkpoint || !isFiniteNumber(run.checkpoint.seed) || !run.checkpoint.playerSnapshot || !validEquipment(run.checkpoint.equipment)) return false;
+  if (!run.checkpoint || !isFiniteNumber(run.checkpoint.seed) || !isFiniteNumber(run.checkpoint.biomeIndex) || !run.checkpoint.playerSnapshot || !validEquipment(run.checkpoint.equipment)) return false;
+  try { if (!getBiomeDefinition(run.checkpoint.biomeIndex).combatContent) return false; } catch { return false; }
   const snapshot = run.checkpoint.playerSnapshot;
-  if (![snapshot.hp, snapshot.maxHp, snapshot.armor, snapshot.attack, snapshot.critChance, snapshot.critMultiplier, snapshot.level].every(isFiniteNumber) || snapshot.maxHp <= 0 || snapshot.hp < 0 || snapshot.hp > snapshot.maxHp || (snapshot.characterId !== undefined && !isCharacterId(snapshot.characterId))) return false;
+  if (![snapshot.hp, snapshot.maxHp, snapshot.armor, snapshot.attack, snapshot.critChance, snapshot.critMultiplier, snapshot.level].every(isFiniteNumber) || snapshot.maxHp <= 0 || snapshot.hp < 0 || snapshot.hp > snapshot.maxHp || !Number.isInteger(snapshot.level) || snapshot.level < 1 || snapshot.level > 20 || (snapshot.characterId !== undefined && !isCharacterId(snapshot.characterId))) return false;
   if (!run.rooms.some((room) => room.id === run.currentRoomId)) return false;
   for (const enemy of state.enemies) {
     if (!enemy || typeof enemy.id !== 'string' || !ENEMY_DEFINITIONS[enemy.definitionId] || !isFiniteNumber(enemy.hp) || !isFiniteNumber(enemy.maxHp) || enemy.maxHp <= 0 || enemy.hp < 0 || enemy.hp > enemy.maxHp || !isFiniteNumber(enemy.position?.x) || !isFiniteNumber(enemy.position?.y) || !Array.isArray(enemy.statuses)) return false;

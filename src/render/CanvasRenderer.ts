@@ -1,7 +1,7 @@
 import type { CameraState, CharacterId, Enemy, GameState, Vector2, ViewportSize, WorldMap } from '../core/types';
 import { getTile } from '../engine/map';
 
-export interface ActionRenderState { readonly aimDirection?: Vector2; readonly targetId?: string | null; readonly dodging?: boolean; readonly activeCombat?: boolean; readonly swing?: 'basic' | 'q' | 'e' | 'r' | 't' | null; readonly swingDirection?: Vector2; readonly swingProgress?: number; readonly characterId?: CharacterId }
+export interface ActionRenderState { readonly aimDirection?: Vector2; readonly targetId?: string | null; readonly dodging?: boolean; readonly guarding?: boolean; readonly activeCombat?: boolean; readonly swing?: 'basic' | 'q' | 'e' | 'r' | 't' | null; readonly swingDirection?: Vector2; readonly swingProgress?: number; readonly characterId?: CharacterId }
 
 const COLORS = {
   wall: '#202d23',
@@ -15,14 +15,45 @@ const COLORS = {
   playerShadow: 'rgba(5, 10, 6, .45)',
 };
 
+type FxSpriteKey = 'slash' | 'critical' | 'poison' | 'thorn' | 'rift' | 'dodge' | 'burn';
+
 export class CanvasRenderer {
   private readonly context: CanvasRenderingContext2D;
   private viewport: ViewportSize = { width: 1, height: 1, pixelRatio: 1 };
+  private readonly floatingNumbers: { x: number; y: number; text: string; color: string; life: number; maxLife: number; critical: boolean }[] = [];
+  private readonly particles: { x: number; y: number; vx: number; vy: number; size: number; color: string; life: number; maxLife: number }[] = [];
+  private readonly hitFlashes = new Map<string, number>();
+  private readonly effectImages = new Map<FxSpriteKey, HTMLImageElement>();
+  private readonly tileImages = new Map<string, HTMLImageElement>();
+  private readonly spriteEffects: { key: FxSpriteKey; x: number; y: number; angle: number; life: number; maxLife: number; scale: number }[] = [];
+  private shakeRemaining = 0;
+  private shakeDuration = 0;
+  private shakeStrength = 0;
+  private fxSeed = 0x51f15e;
+
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const context = canvas.getContext('2d', { alpha: false });
     if (!context) throw new Error('This browser does not support Canvas 2D.');
     this.context = context;
+    const assets: Record<FxSpriteKey, string> = {
+      slash: '/assets/effects/sword-slash.svg', critical: '/assets/effects/critical-impact.svg',
+      poison: '/assets/effects/poison-cloud.svg', thorn: '/assets/effects/thorn-burst.svg',
+      rift: '/assets/effects/veil-rift.svg', dodge: '/assets/effects/dodge-trail.svg', burn: '/assets/effects/burn-flare.svg',
+    };
+    for (const [key, path] of Object.entries(assets) as [FxSpriteKey, string][]) {
+      const image = new Image(); image.src = path; this.effectImages.set(key, image);
+    }
+    const tileAssets: Record<string, string> = {
+      'iron-wall': '/assets/biomes/iron-highlands/iron-slate.webp', 'iron-floor': '/assets/biomes/iron-highlands/iron-floor.webp',
+      iron: '/assets/biomes/iron-highlands/iron-plate.webp', shale: '/assets/biomes/iron-highlands/iron-shale.webp',
+      scorched: '/assets/biomes/iron-highlands/iron-scorched.webp', stone: '/assets/biomes/iron-highlands/iron-rubble.webp',
+      'drowned-wall': '/assets/biomes/drowned-hollows/drowned-wall.webp', 'drowned-floor': '/assets/biomes/drowned-hollows/drowned-floor.webp',
+      'drowned-stone': '/assets/biomes/drowned-hollows/drowned-stone.webp', 'drowned-bog': '/assets/biomes/drowned-hollows/bog.svg',
+      'drowned-shallow-water': '/assets/biomes/drowned-hollows/shallow-water.svg', 'drowned-deep-water': '/assets/biomes/drowned-hollows/deep-water.svg',
+      reeds: '/assets/biomes/drowned-hollows/reeds.svg',
+    };
+    for (const [key, path] of Object.entries(tileAssets)) { const image = new Image(); image.src = path; this.tileImages.set(key, image); }
     this.resize();
     window.addEventListener('resize', this.resize);
   }
@@ -47,7 +78,8 @@ export class CanvasRenderer {
     ctx.fillRect(0, 0, width, height);
 
     ctx.save();
-    ctx.translate(-Math.round(camera.x), -Math.round(camera.y));
+    const shake = this.getShakeOffset();
+    ctx.translate(-Math.round(camera.x) + shake.x, -Math.round(camera.y) + shake.y);
     this.drawMap(ctx, state.map, camera, width, height);
     this.drawAmbientMarks(ctx, state.map);
     for (const enemy of state.enemies) {
@@ -55,12 +87,139 @@ export class CanvasRenderer {
     }
     this.drawPlayer(ctx, state.player.position.x, state.player.position.y, action);
     if (action.activeCombat && action.aimDirection) this.drawAimGuide(ctx, state.player.position, action.aimDirection);
+    this.drawFeedback(ctx);
     ctx.restore();
     this.drawWorldFrame(ctx, width, height);
   }
 
   destroy(): void {
     window.removeEventListener('resize', this.resize);
+    this.floatingNumbers.length = 0;
+    this.particles.length = 0;
+    this.spriteEffects.length = 0;
+    this.hitFlashes.clear();
+  }
+
+  updateEffects(deltaSeconds: number): void {
+    const delta = Math.max(0, Math.min(deltaSeconds, 0.1));
+    for (let index = this.floatingNumbers.length - 1; index >= 0; index -= 1) {
+      const number = this.floatingNumbers[index]!;
+      number.life -= delta;
+      number.y -= delta * (number.critical ? 34 : 25);
+      if (number.life <= 0) this.floatingNumbers.splice(index, 1);
+    }
+    for (let index = this.particles.length - 1; index >= 0; index -= 1) {
+      const particle = this.particles[index]!;
+      particle.life -= delta;
+      particle.x += particle.vx * delta; particle.y += particle.vy * delta;
+      particle.vx *= Math.max(0, 1 - delta * 3); particle.vy = particle.vy * Math.max(0, 1 - delta * 3) + delta * 18;
+      if (particle.life <= 0) this.particles.splice(index, 1);
+    }
+    for (let index = this.spriteEffects.length - 1; index >= 0; index -= 1) {
+      const effect = this.spriteEffects[index]!; effect.life -= delta;
+      if (effect.life <= 0) this.spriteEffects.splice(index, 1);
+    }
+    for (const [id, remaining] of this.hitFlashes) {
+      const next = remaining - delta * 1000;
+      if (next <= 0) this.hitFlashes.delete(id); else this.hitFlashes.set(id, next);
+    }
+    this.shakeRemaining = Math.max(0, this.shakeRemaining - delta);
+  }
+
+  showDamageNumber(enemyId: string, position: Vector2, damage: number, critical: boolean, label = ''): void {
+    if (critical) this.showSkillEffect(position, 'critical', 0, 1.15);
+    this.floatingNumbers.push({ x: position.x, y: position.y - 18, text: `${critical ? '✦ ' : ''}${Math.max(0, Math.floor(damage))}${label ? ` ${label}` : ''}`, color: critical ? '#ffe3a1' : '#e8dfc7', life: critical ? 0.95 : 0.78, maxLife: critical ? 0.95 : 0.78, critical });
+    this.hitFlashes.set(enemyId, critical ? 145 : 90);
+    this.spawnParticles(position, critical ? '#f3c87e' : '#e4dfc8', critical ? 11 : 6, critical ? 95 : 58);
+    if (critical) this.triggerImpact(5.5, 0.055); else this.triggerImpact(1.7, 0.026);
+  }
+
+  showPlayerDamage(position: Vector2, damage: number, critical: boolean, label = ''): void {
+    this.floatingNumbers.push({ x: position.x, y: position.y - 20, text: `−${Math.max(0, Math.floor(damage))}${label ? ` ${label}` : ''}`, color: critical ? '#ff9f88' : '#d98d78', life: 0.9, maxLife: 0.9, critical });
+    this.spawnParticles(position, '#c66a55', critical ? 9 : 5, 50);
+    this.triggerImpact(critical ? 5 : 2.4, 0.045);
+  }
+
+  showDodge(position: Vector2, color = '#d7c79e'): void {
+    this.showSkillEffect(position, 'dodge', 0, 1.15);
+    this.spawnParticles(position, color, 10, 72);
+  }
+
+  showEnemyDefeat(position: Vector2, color = '#b7c98a'): void {
+    this.showSkillEffect(position, 'thorn', 0, 0.9);
+    this.spawnParticles(position, color, 18, 105);
+    this.floatingNumbers.push({ x: position.x, y: position.y - 25, text: '✦', color, life: 0.62, maxLife: 0.62, critical: true });
+    this.triggerImpact(2.8, 0.035);
+  }
+
+  showLevelUpBanner(position: Vector2, level: number): void {
+    this.spawnParticles(position, '#f3d285', 22, 118);
+    this.floatingNumbers.push({ x: position.x, y: position.y - 34, text: `✦ LEVEL ${String(level).padStart(2, '0')}`, color: '#ffe5a3', life: 1.45, maxLife: 1.45, critical: true });
+    this.triggerImpact(3.2, 0.04);
+  }
+
+  showSkillEffect(position: Vector2, key: FxSpriteKey, angle = 0, scale = 1): void {
+    const maxLife = key === 'rift' ? 0.55 : key === 'poison' ? 0.48 : 0.28;
+    this.spriteEffects.push({ key, x: position.x, y: position.y, angle, life: maxLife, maxLife, scale });
+  }
+
+  triggerImpact(strength: number, duration: number): void {
+    if (duration <= this.shakeRemaining && strength <= this.shakeStrength) return;
+    this.shakeStrength = Math.max(this.shakeStrength, strength);
+    this.shakeDuration = Math.max(this.shakeDuration, duration);
+    this.shakeRemaining = Math.max(this.shakeRemaining, duration);
+  }
+
+  private nextFxRandom(): number {
+    this.fxSeed = (Math.imul(this.fxSeed ^ (this.fxSeed >>> 15), 1 | this.fxSeed) + 0x6d2b79f5) >>> 0;
+    return this.fxSeed / 4294967296;
+  }
+
+  private spawnParticles(position: Vector2, color: string, count: number, speed: number): void {
+    for (let index = 0; index < count; index += 1) {
+      const angle = this.nextFxRandom() * Math.PI * 2;
+      const velocity = speed * (0.35 + this.nextFxRandom() * 0.75);
+      const life = 0.22 + this.nextFxRandom() * 0.28;
+      this.particles.push({ x: position.x, y: position.y, vx: Math.cos(angle) * velocity, vy: Math.sin(angle) * velocity, size: 1.2 + this.nextFxRandom() * 2.6, color, life, maxLife: life });
+    }
+  }
+
+  private getShakeOffset(): Vector2 {
+    if (this.shakeRemaining <= 0 || this.shakeDuration <= 0) { this.shakeStrength = 0; return { x: 0, y: 0 }; }
+    const amount = this.shakeStrength * (this.shakeRemaining / this.shakeDuration);
+    const phase = performance.now() * 0.055;
+    return { x: Math.sin(phase) * amount, y: Math.cos(phase * 1.37) * amount * 0.72 };
+  }
+
+  private drawFeedback(ctx: CanvasRenderingContext2D): void {
+    for (const effect of this.spriteEffects) {
+      const image = this.effectImages.get(effect.key);
+      if (!image?.complete || image.naturalWidth <= 0) continue;
+      const progress = 1 - effect.life / effect.maxLife;
+      const alpha = Math.min(1, effect.life / Math.min(0.1, effect.maxLife)) * (1 - progress * 0.22);
+      const width = (effect.key === 'dodge' ? 112 : 92) * effect.scale * (0.72 + progress * 0.34);
+      const height = (effect.key === 'dodge' ? 58 : 92) * effect.scale * (0.72 + progress * 0.34);
+      ctx.save(); ctx.translate(effect.x, effect.y); ctx.rotate(effect.angle); ctx.globalAlpha = Math.max(0, alpha);
+      ctx.drawImage(image, -width / 2, -height / 2, width, height); ctx.restore();
+    }
+    for (const particle of this.particles) {
+      const alpha = Math.max(0, particle.life / particle.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = particle.color;
+      ctx.shadowColor = particle.color; ctx.shadowBlur = 6;
+      ctx.beginPath(); ctx.arc(particle.x, particle.y, particle.size * (0.45 + alpha * 0.55), 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+    for (const number of this.floatingNumbers) {
+      const alpha = Math.max(0, number.life / number.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = number.critical ? 'bold 15px "IBM Plex Mono", monospace' : '600 11px "IBM Plex Mono", monospace';
+      ctx.fillStyle = 'rgba(12,13,10,.82)'; ctx.fillText(number.text, number.x + 1, number.y + 2);
+      ctx.fillStyle = number.color; ctx.shadowColor = number.color; ctx.shadowBlur = number.critical ? 8 : 3;
+      ctx.fillText(number.text, number.x, number.y);
+    }
+    ctx.globalAlpha = 1; ctx.shadowBlur = 0;
   }
 
   private drawMap(ctx: CanvasRenderingContext2D, map: WorldMap, camera: CameraState, width: number, height: number): void {
@@ -69,47 +228,64 @@ export class CanvasRenderer {
     const startY = Math.max(0, Math.floor(camera.y / tile) - 1);
     const endX = Math.min(map.width, Math.ceil((camera.x + width) / tile) + 1);
     const endY = Math.min(map.height, Math.ceil((camera.y + height) / tile) + 1);
-
+    const theme = map.biomeId ?? 'verdant-verge';
     for (let y = startY; y < endY; y += 1) {
       for (let x = startX; x < endX; x += 1) {
         const type = getTile(map, x, y);
         const px = x * tile;
         const py = y * tile;
-        if (type === 'wall') {
-          ctx.fillStyle = COLORS.wall;
-          ctx.fillRect(px, py, tile, tile);
-          ctx.fillStyle = 'rgba(4, 9, 6, .24)';
-          ctx.fillRect(px, py + tile - 4, tile, 4);
-          ctx.fillStyle = 'rgba(160, 180, 132, .07)';
-          ctx.fillRect(px, py, tile, 2);
-        } else {
-          const variation = (x * 13 + y * 7) % 2 === 0;
-          ctx.fillStyle = variation ? COLORS.floorA : COLORS.floorB;
-          ctx.fillRect(px, py, tile, tile);
-          if (type === 'moss') {
-            ctx.fillStyle = COLORS.moss;
-            ctx.fillRect(px + 5, py + 6, 8, 4);
-            ctx.fillRect(px + 16, py + 17, 10, 5);
-            ctx.fillStyle = 'rgba(160, 181, 129, .13)';
-            ctx.fillRect(px + 7, py + 5, 3, 2);
-          } else if (type === 'stone') {
-            ctx.fillStyle = COLORS.stone;
-            ctx.fillRect(px + 4, py + 5, 23, 20);
-            ctx.fillStyle = 'rgba(13, 20, 14, .34)';
-            ctx.fillRect(px + 6, py + 22, 21, 3);
-            ctx.fillStyle = 'rgba(214, 216, 183, .1)';
-            ctx.fillRect(px + 7, py + 7, 8, 2);
-          } else if (type === 'water') {
-            ctx.fillStyle = COLORS.water;
-            ctx.fillRect(px, py, tile, tile);
-          }
-          // Subtle floor grain keeps the chamber from reading as a flat grid.
-          const grain = (x * 17 + y * 31) % 7;
-          ctx.fillStyle = grain < 3 ? 'rgba(190, 199, 147, .045)' : 'rgba(5, 10, 6, .04)';
-          ctx.fillRect(px + 4 + grain * 2, py + 8 + (grain % 3) * 5, 2 + (grain % 2), 1);
-          ctx.strokeStyle = COLORS.grid;
-          ctx.strokeRect(px + .5, py + .5, tile - 1, tile - 1);
+        const variation = (x * 13 + y * 7) % 2 === 0;
+        let textureKey: string | null = null;
+        if (theme === 'iron-highlands') {
+          textureKey = type === 'wall' ? 'iron-wall' : type === 'floor' ? 'iron-floor' : type === 'iron' ? 'iron' : type === 'shale' ? 'iron-wall' : type === 'scorched' ? 'scorched' : type === 'stone' ? 'stone' : null;
+        } else if (theme === 'drowned-hollows') {
+          textureKey = type === 'wall' || type === 'deep-water' ? (type === 'wall' ? 'drowned-wall' : 'drowned-deep-water')
+            : type === 'floor' ? 'drowned-floor' : type === 'stone' ? 'drowned-stone' : type === 'shallow-water' ? 'drowned-shallow-water'
+              : type === 'bog' ? 'drowned-bog' : type === 'reeds' ? 'reeds' : null;
         }
+        const texture = textureKey ? this.tileImages.get(textureKey) : undefined;
+        if (texture?.complete && texture.naturalWidth > 0) {
+          ctx.drawImage(texture, px, py, tile, tile);
+          if (type === 'scorched') { ctx.fillStyle = 'rgba(210,74,31,.14)'; ctx.fillRect(px, py, tile, tile); }
+          if (type === 'shallow-water') { ctx.fillStyle = 'rgba(91,150,150,.1)'; ctx.fillRect(px, py, tile, tile); }
+          if (type === 'deep-water') { ctx.fillStyle = 'rgba(4,15,23,.16)'; ctx.fillRect(px, py, tile, tile); }
+        } else if (type === 'wall') {
+          ctx.fillStyle = theme === 'iron-highlands' ? '#292a2b' : theme === 'drowned-hollows' ? '#172b31' : COLORS.wall;
+          ctx.fillRect(px, py, tile, tile);
+          ctx.fillStyle = 'rgba(4, 9, 6, .24)'; ctx.fillRect(px, py + tile - 4, tile, 4);
+          ctx.fillStyle = 'rgba(160, 180, 132, .07)'; ctx.fillRect(px, py, tile, 2);
+        } else {
+          const floorColor = theme === 'iron-highlands' ? (variation ? '#454443' : '#383a3b') : theme === 'drowned-hollows' ? (variation ? '#29454a' : '#20383f') : (variation ? COLORS.floorA : COLORS.floorB);
+          ctx.fillStyle = floorColor; ctx.fillRect(px, py, tile, tile);
+          if (type === 'moss') {
+            ctx.fillStyle = COLORS.moss; ctx.fillRect(px + 5, py + 6, 8, 4); ctx.fillRect(px + 16, py + 17, 10, 5);
+            ctx.fillStyle = 'rgba(160, 181, 129, .13)'; ctx.fillRect(px + 7, py + 5, 3, 2);
+          } else if (type === 'scorched') {
+            ctx.strokeStyle = 'rgba(246,126,54,.72)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(px + 5, py + 6); ctx.lineTo(px + 12, py + 14); ctx.lineTo(px + 10, py + 25); ctx.moveTo(px + 12, py + 14); ctx.lineTo(px + 25, py + 10); ctx.stroke();
+          } else if (type === 'shallow-water' || type === 'water') {
+            ctx.fillStyle = 'rgba(59,117,127,.65)'; ctx.fillRect(px, py, tile, tile);
+            ctx.strokeStyle = 'rgba(164,205,194,.26)'; ctx.beginPath(); ctx.moveTo(px + 4, py + 11); ctx.quadraticCurveTo(px + 14, py + 7, px + 25, py + 12); ctx.stroke();
+          } else if (type === 'deep-water') {
+            ctx.fillStyle = '#142a33'; ctx.fillRect(px, py, tile, tile);
+          } else if (type === 'bog') {
+            ctx.fillStyle = 'rgba(62,95,57,.55)'; ctx.fillRect(px + 3, py + 6, tile - 6, tile - 12);
+            ctx.fillStyle = 'rgba(171,188,117,.22)'; ctx.beginPath(); ctx.arc(px + 18, py + 17, 3, 0, Math.PI * 2); ctx.fill();
+          } else if (type === 'reeds') {
+            ctx.strokeStyle = 'rgba(144,166,105,.78)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(px + 10, py + 27); ctx.lineTo(px + 8, py + 7); ctx.moveTo(px + 17, py + 28); ctx.lineTo(px + 23, py + 5); ctx.stroke();
+          } else if (type === 'iron' || type === 'shale') {
+            ctx.fillStyle = type === 'iron' ? '#6d6255' : '#4b4d4c'; ctx.fillRect(px + 3, py + 4, 26, 24);
+            ctx.strokeStyle = 'rgba(220,169,103,.24)'; ctx.strokeRect(px + 5, py + 6, 22, 20);
+          } else if (type === 'stone') {
+            ctx.fillStyle = COLORS.stone; ctx.fillRect(px + 4, py + 5, 23, 20);
+            ctx.fillStyle = 'rgba(13, 20, 14, .34)'; ctx.fillRect(px + 6, py + 22, 21, 3);
+            ctx.fillStyle = 'rgba(214, 216, 183, .1)'; ctx.fillRect(px + 7, py + 7, 8, 2);
+          }
+          const grain = (x * 17 + y * 31) % 7;
+          const grainColor = theme === 'drowned-hollows' ? 'rgba(160,207,194,.05)' : theme === 'iron-highlands' ? 'rgba(227,174,117,.045)' : 'rgba(190, 199, 147, .045)';
+          ctx.fillStyle = grain < 3 ? grainColor : 'rgba(5, 10, 6, .04)';
+          ctx.fillRect(px + 4 + grain * 2, py + 8 + (grain % 3) * 5, 2 + (grain % 2), 1);
+        }
+        if (type !== 'wall' && type !== 'deep-water') { ctx.strokeStyle = theme === 'drowned-hollows' ? 'rgba(7,21,25,.13)' : theme === 'iron-highlands' ? 'rgba(12,13,15,.18)' : COLORS.grid; ctx.strokeRect(px + .5, py + .5, tile - 1, tile - 1); }
       }
     }
   }
@@ -122,17 +298,22 @@ export class CanvasRenderer {
         if (code > 3) continue;
         const px = x * tile + (code * 5) % 18 + 5;
         const py = y * tile + (code * 7) % 18 + 5;
-        if (code === 0) {
-          ctx.fillStyle = 'rgba(146, 170, 102, .18)';
-          ctx.beginPath(); ctx.ellipse(px, py, 6, 2, -.55, 0, Math.PI * 2); ctx.fill();
+        if (map.biomeId === 'iron-highlands') {
+          if (code === 0) { ctx.fillStyle = 'rgba(255,151,74,.36)'; ctx.fillRect(px, py, 2, 2); ctx.fillStyle = 'rgba(255,204,135,.18)'; ctx.fillRect(px - 2, py + 2, 1, 1); }
+          else if (code === 1) { ctx.strokeStyle = 'rgba(196,171,140,.16)'; ctx.beginPath(); ctx.moveTo(px - 4, py + 3); ctx.lineTo(px + 5, py - 2); ctx.stroke(); }
+          else { ctx.fillStyle = 'rgba(184,148,108,.09)'; ctx.beginPath(); ctx.arc(px, py, 2, 0, Math.PI * 2); ctx.fill(); }
+        } else if (map.biomeId === 'drowned-hollows') {
+          if (code === 0) { ctx.strokeStyle = 'rgba(145,196,190,.23)'; ctx.beginPath(); ctx.ellipse(px, py, 5, 2, -.2, 0, Math.PI * 2); ctx.stroke(); }
+          else if (code === 1) { ctx.fillStyle = 'rgba(169,207,184,.22)'; ctx.beginPath(); ctx.arc(px, py, 1.5, 0, Math.PI * 2); ctx.fill(); }
+          else { ctx.fillStyle = 'rgba(92,133,124,.15)'; ctx.fillRect(px, py, 2, 3); }
+        } else if (code === 0) {
+          ctx.fillStyle = 'rgba(146, 170, 102, .18)'; ctx.beginPath(); ctx.ellipse(px, py, 6, 2, -.55, 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = 'rgba(193, 207, 146, .16)'; ctx.fillRect(px - 1, py - 3, 1, 4);
         } else if (code === 1) {
-          ctx.fillStyle = 'rgba(165, 181, 112, .2)';
-          ctx.beginPath(); ctx.arc(px, py, 2 + (x % 2), 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = 'rgba(165, 181, 112, .2)'; ctx.beginPath(); ctx.arc(px, py, 2 + (x % 2), 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = 'rgba(212, 217, 154, .35)'; ctx.fillRect(px - 1, py - 1, 2, 1);
         } else {
-          ctx.fillStyle = 'rgba(194, 207, 153, .11)'; ctx.fillRect(px, py, 2, 2);
-          ctx.fillStyle = 'rgba(194, 207, 153, .07)'; ctx.fillRect(px + 3, py + 2, 1, 1);
+          ctx.fillStyle = 'rgba(194, 207, 153, .11)'; ctx.fillRect(px, py, 2, 2); ctx.fillStyle = 'rgba(194, 207, 153, .07)'; ctx.fillRect(px + 3, py + 2, 1, 1);
         }
       }
     }
@@ -147,6 +328,12 @@ export class CanvasRenderer {
     if (action.dodging) {
       ctx.strokeStyle = characterId === 'hollow-heir' ? 'rgba(181,153,227,.9)' : 'rgba(213,193,132,.82)';
       ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(0, 3, 20, 14, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (action.guarding) {
+      ctx.fillStyle = 'rgba(195, 206, 138, .12)';
+      ctx.strokeStyle = 'rgba(218, 205, 138, .85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, 23, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
 
     if (characterId === 'ashen-vanguard') {
@@ -246,9 +433,16 @@ export class CanvasRenderer {
       const center = Math.atan2(direction.y, direction.x);
       const halfArc = enemy.attackArc ?? .55;
       const range = enemy.attackRange ?? 78;
-      ctx.fillStyle = `rgba(187, 71, 49, ${0.12 + Math.min(.18, (enemy.actionTimer ?? 0) * .18)})`;
-      ctx.strokeStyle = 'rgba(222, 112, 78, .5)'; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, range, center - halfArc, center + halfArc); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = `rgba(198, 74, 49, ${0.14 + Math.min(.22, (enemy.actionTimer ?? 0) * .2)})`;
+      ctx.strokeStyle = 'rgba(240, 128, 86, .78)'; ctx.lineWidth = 1.8;
+      if (enemy.attackShape === 'circle') {
+        ctx.beginPath(); ctx.arc(0, 0, range, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,186,128,.38)'; ctx.beginPath(); ctx.arc(0, 0, range * .68, 0, Math.PI * 2); ctx.stroke();
+      } else if (enemy.attackShape === 'line') {
+        ctx.save(); ctx.rotate(center); ctx.fillRect(0, -7, range, 14); ctx.strokeRect(0, -7, range, 14); ctx.restore();
+      } else {
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, range, center - halfArc, center + halfArc); ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
     }
     ctx.fillStyle = 'rgba(5, 10, 6, .48)';
     ctx.beginPath(); ctx.ellipse(1, radius * .55, radius + 7, 7, 0, 0, Math.PI * 2); ctx.fill();
@@ -261,8 +455,15 @@ export class CanvasRenderer {
       ctx.lineWidth = boss ? 3 : 2;
       ctx.beginPath(); ctx.arc(0, -2, radius + (boss ? 8 : 5), -.2, Math.PI * 1.8); ctx.stroke();
     }
-    const body = boss ? '#493d38' : elite ? '#594a34' : enemy.definitionId === 'rotling' ? '#576c45' : '#665143';
-    const highlight = boss ? '#987052' : elite ? '#9b8050' : enemy.definitionId === 'rotling' ? '#8d9d61' : '#a56e4e';
+    const enemyColors: Record<string, { body: string; highlight: string; eye: string }> = {
+      slagboundSentry: { body: '#3f4141', highlight: '#8c7457', eye: '#ffb45e' }, shardwingHarrier: { body: '#4b4540', highlight: '#b08a5d', eye: '#ffd08a' }, giltveinBrute: { body: '#514538', highlight: '#b59455', eye: '#ffce76' },
+      ferrumRavager: { body: '#383b3c', highlight: '#99714d', eye: '#ff9758' }, ironColossus: { body: '#292e30', highlight: '#a15f39', eye: '#ff8a42' },
+      drownedAcolyte: { body: '#34474a', highlight: '#6f9690', eye: '#a9d8cb' }, mireling: { body: '#33473b', highlight: '#77936b', eye: '#d4dc8b' }, wispEel: { body: '#27424a', highlight: '#75a6a6', eye: '#b1eee1' },
+      chapelDredger: { body: '#2b3a40', highlight: '#6d8181', eye: '#b5c6b8' }, bellBelow: { body: '#202e37', highlight: '#627f8b', eye: '#c5c4f3' },
+    };
+    const palette = enemyColors[enemy.definitionId];
+    const body = palette?.body ?? (boss ? '#493d38' : elite ? '#594a34' : enemy.definitionId === 'rotling' ? '#576c45' : '#665143');
+    const highlight = palette?.highlight ?? (boss ? '#987052' : elite ? '#9b8050' : enemy.definitionId === 'rotling' ? '#8d9d61' : '#a56e4e');
     ctx.fillStyle = body;
     ctx.beginPath(); ctx.ellipse(0, 0, radius + 1, radius + (boss ? 8 : 4), 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = highlight;
@@ -273,7 +474,7 @@ export class CanvasRenderer {
     ctx.moveTo(-radius * .75, -radius * .55); ctx.lineTo(-radius * 1.05, -radius - (boss ? 16 : 8));
     ctx.moveTo(radius * .75, -radius * .55); ctx.lineTo(radius * 1.05, -radius - (boss ? 16 : 8));
     ctx.stroke();
-    ctx.fillStyle = boss ? '#f0b77d' : '#d1dc8a';
+    ctx.fillStyle = palette?.eye ?? (boss ? '#f0b77d' : '#d1dc8a');
     const eye = boss ? 4 : 3;
     ctx.fillRect(-radius * .42, -radius * .2, eye, eye);
     ctx.fillRect(radius * .22, -radius * .2, eye, eye);
@@ -287,9 +488,29 @@ export class CanvasRenderer {
       ctx.fillStyle = 'rgba(6,9,7,.8)'; ctx.fillRect(-barWidth / 2, -radius - 19, barWidth, 3);
       ctx.fillStyle = '#b35e47'; ctx.fillRect(-barWidth / 2, -radius - 19, barWidth * Math.max(0, enemy.hp / enemy.maxHp), 3);
     }
+    if (enemy.statuses.length > 0) {
+      const statusColors: Record<string, string> = { poison: '#89c76a', bleed: '#d96b62', burn: '#e89b4f', corrosion: '#b088df', stun: '#ebd27a' };
+      const dotGap = 7;
+      const startX = -((enemy.statuses.length - 1) * dotGap) / 2;
+      const dotY = boss ? -radius - 26 : -radius - 25;
+      for (let idx = 0; idx < enemy.statuses.length; idx += 1) {
+        const status = enemy.statuses[idx]!;
+        ctx.fillStyle = 'rgba(8,10,8,.85)';
+        ctx.beginPath(); ctx.arc(startX + idx * dotGap, dotY, 3.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = statusColors[status.id] ?? '#d9d1b8';
+        ctx.beginPath(); ctx.arc(startX + idx * dotGap, dotY, 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
     if (enemy.actionPhase === 'recover') {
       ctx.strokeStyle = 'rgba(199,180,127,.32)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(0, 0, radius + 4, 0, Math.PI * 2); ctx.stroke();
+    }
+    const flash = this.hitFlashes.get(enemy.id) ?? 0;
+    if (flash > 0) {
+      ctx.globalAlpha = Math.min(0.7, flash / 145);
+      ctx.fillStyle = '#fff4dc';
+      ctx.beginPath(); ctx.ellipse(0, 0, radius + 1, radius + (boss ? 8 : 4), 0, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
     }
     ctx.restore();
   }

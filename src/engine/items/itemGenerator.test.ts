@@ -41,9 +41,43 @@ describe('item generation', () => {
     expect(counts.rare / 2_000).toBeLessThan(0.15);
   });
 
-  it('guarantees two boss reward choices', () => {
-    const rewards = rollRoomRewards(new SeededRng(9), 'boss', 'boss');
+  it('guarantees boss rewards at item level 2 so Tier 2 affixes can drop', () => {
+    const rewards = rollRoomRewards(new SeededRng(9), 'boss', 'boss', 2, 1);
     expect(rewards.length).toBeGreaterThanOrEqual(1);
-    expect(rewards[0]?.rarity).toBe('rare');
+    expect(rewards[0]).toMatchObject({ rarity: 'rare', itemLevel: 2 });
+    expect(AFFIXES.some((affix) => affix.tier === 2 && affix.minItemLevel <= rewards[0]!.itemLevel)).toBe(true);
+  });
+
+  it('raises elite item level while keeping the drop optional', () => {
+    const samples = Array.from({ length: 40 }, (_, seed) => rollRoomRewards(new SeededRng(seed + 1), 'elite', 'elite', 2, 1)).flat();
+    expect(samples.length).toBeGreaterThan(0);
+    expect(samples.every((item) => item.itemLevel >= 2)).toBe(true);
+  });
+});
+
+
+describe('biome item pools', () => {
+  it('rolls equipment from the selected biome pool and respects Tier 3 affix levels', () => {
+    for (const biomeIndex of [2, 3]) {
+      const level = biomeIndex === 2 ? 2 : 4;
+      const rng = new SeededRng(8100 + biomeIndex);
+      for (let index = 0; index < 80; index += 1) {
+        const item = rollItem(rng, level, 'epic', 0, biomeIndex);
+        const base = BASE_ITEMS[item.baseId]!;
+        expect(base.minBiome).toBeLessThanOrEqual(biomeIndex);
+        expect(base.maxBiome).toBeGreaterThanOrEqual(biomeIndex);
+        for (const affixId of item.affixIds) {
+          const affix = AFFIXES.find((candidate) => candidate.id === affixId)!;
+          expect(affix.minItemLevel).toBeLessThanOrEqual(item.itemLevel);
+          expect(affix.allowedSlots).toContain(base.slot);
+        }
+      }
+    }
+  });
+
+  it('offers Tier 3 affixes on high-level Drowned Hollows boss loot', () => {
+    const drops = Array.from({ length: 80 }, (_, seed) => rollRoomRewards(new SeededRng(seed + 900), 'boss', 'boss', 4, 3)).flat();
+    expect(drops.every((item) => item.itemLevel >= 4)).toBe(true);
+    expect(drops.some((item) => item.affixIds.some((id) => AFFIXES.find((affix) => affix.id === id)?.tier === 3))).toBe(true);
   });
 });

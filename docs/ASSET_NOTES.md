@@ -1,10 +1,30 @@
-# Asset Notes — Phase 4
+# Asset Notes — Phase 5.5
+
+## Character portraits
 
 - `public/assets/characters/ashen-vanguard.webp`
 - `public/assets/characters/veilstrider.webp`
 - `public/assets/characters/thornweaver.webp`
 - `public/assets/characters/hollow-heir.webp`
 
-These four coordinated character portrait assets were created for Ashen Veil Phase 4 and cropped into individual WebP files for the main-menu roster. They are loaded locally from the project's `public/` directory; no remote image host is required.
+These four coordinated character portraits are loaded locally from `public/`. In-world character figures remain Canvas 2D silhouettes.
 
-The in-world character figures are currently drawn as distinct Canvas 2D silhouettes. Full animated sprite sheets are not yet part of this phase.
+## Combat effects
+
+- `public/assets/effects/sword-slash.svg`
+- `public/assets/effects/critical-impact.svg`
+- `public/assets/effects/poison-cloud.svg`
+- `public/assets/effects/thorn-burst.svg`
+- `public/assets/effects/veil-rift.svg`
+- `public/assets/effects/dodge-trail.svg`
+- `public/assets/effects/burn-flare.svg`
+
+## Skill icons
+
+- `public/assets/ui/skills/skill-basic.svg`
+- `public/assets/ui/skills/skill-dash.svg`
+- `public/assets/ui/skills/skill-guard.svg`
+- `public/assets/ui/skills/skill-arcane.svg`
+- `public/assets/ui/skills/skill-thorn.svg`
+
+The VFX and skill icons are lightweight local SVGs. They animate through Canvas opacity, scale, particles and camera feedback. Full frame-by-frame character sprite sheets are still a later animation task.
