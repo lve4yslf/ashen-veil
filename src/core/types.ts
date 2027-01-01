@@ -2,6 +2,15 @@ export interface Vector2 { x: number; y: number }
 export type TileType = 'wall' | 'floor' | 'moss' | 'water' | 'stone' | 'iron' | 'shale' | 'scorched' | 'shallow-water' | 'deep-water' | 'bog' | 'reeds' | 'basalt' | 'ash' | 'ember-crack' | 'lava' | 'obsidian' | 'crystal' | 'void' | 'starstone' | 'rift' | 'veilstone' | 'corrupt' | 'null' | 'prism';
 export interface WorldMap { readonly width: number; readonly height: number; readonly tileSize: number; readonly tiles: readonly TileType[]; /** Added in Phase 6; absent on legacy Phase 0–5.5 saves. */ readonly biomeId?: string }
 export type CharacterId = 'ashen-vanguard' | 'veilstrider' | 'thornweaver' | 'hollow-heir';
+export interface CharacterProgress {
+  readonly level: number;
+  readonly xp: number;
+  readonly equipment: EquipmentState;
+  readonly currentHp: number;
+  readonly statuses: readonly StatusInstance[];
+  readonly resonance: number;
+  readonly specialUsedThisRoom: boolean;
+}
 export type StatusId = 'poison' | 'bleed' | 'corrosion' | 'burn' | 'stun';
 export type StatusResistances = Readonly<Record<StatusId, number>>;
 export interface StatusInstance { readonly id: StatusId; readonly stacks: number; readonly duration: number; readonly sourceId?: string }

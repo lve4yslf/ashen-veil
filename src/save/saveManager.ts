@@ -1,13 +1,14 @@
 import type { GameState } from '../core/types';
 import { isValidRunState } from '../store/gameStore';
-import { createDefaultMeta, isValidMetaProgression, normalizeMetaProgression, type MetaProgression } from '../meta/metaProgression';
+import { createDefaultMeta, isValidMetaProgression, migrateMetaV1ToV2, normalizeMetaProgression, type MetaProgression, type MetaProgressionV1 } from '../meta/metaProgression';
 
 const DB_NAME = 'ashen-veil-save';
 const STORE_NAME = 'saves';
 const SAVE_KEY = 'active-run';
 const META_KEY = 'meta-profile';
 const FALLBACK_KEY = 'ashen-veil.run.v2';
-const META_FALLBACK_KEY = 'ashen-veil.meta.v1';
+const META_FALLBACK_KEY = 'ashen-veil.meta.v2';
+const LEGACY_META_FALLBACK_KEY = 'ashen-veil.meta.v1';
 const SAVE_VERSION = 2;
 interface SaveEnvelope { version: number; savedAt: number; state: GameState; meta?: MetaProgression }
 
@@ -98,19 +99,48 @@ export class SaveManager {
     }
   }
 
+  private async loadStoredRunForMigration(): Promise<GameState | undefined> {
+    try {
+      const envelope = await readKey<SaveEnvelope>(SAVE_KEY);
+      if (envelope && envelope.version === SAVE_VERSION && isValidRunState(envelope.state)) return envelope.state;
+    } catch { /* Try localStorage fallback. */ }
+    try {
+      const raw = localStorage.getItem(FALLBACK_KEY);
+      if (!raw) return undefined;
+      const envelope = JSON.parse(raw) as SaveEnvelope;
+      return envelope.version === SAVE_VERSION && isValidRunState(envelope.state) ? envelope.state : undefined;
+    } catch { return undefined; }
+  }
+
   async loadMeta(): Promise<MetaProgression> {
+    const legacyRun = await this.loadStoredRunForMigration();
     try {
       const stored = await readKey<unknown>(META_KEY);
       if (isValidMetaProgression(stored)) return normalizeMetaProgression(stored);
+      if (stored && typeof stored === 'object' && (stored as { version?: unknown }).version === 1) {
+        const migrated = migrateMetaV1ToV2(stored as MetaProgressionV1, legacyRun);
+        await this.saveMeta(migrated);
+        return migrated;
+      }
     } catch { /* Read localStorage fallback below. */ }
     try {
-      const raw = localStorage.getItem(META_FALLBACK_KEY);
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw);
+      const currentRaw = localStorage.getItem(META_FALLBACK_KEY);
+      if (currentRaw) {
+        const parsed: unknown = JSON.parse(currentRaw);
         if (isValidMetaProgression(parsed)) return normalizeMetaProgression(parsed);
       }
+      const legacyRaw = localStorage.getItem(LEGACY_META_FALLBACK_KEY);
+      if (legacyRaw) {
+        const parsed: unknown = JSON.parse(legacyRaw);
+        if (parsed && typeof parsed === 'object' && (parsed as { version?: unknown }).version === 1) {
+          const migrated = migrateMetaV1ToV2(parsed as MetaProgressionV1, legacyRun);
+          await this.saveMeta(migrated);
+          return migrated;
+        }
+      }
     } catch { /* Fresh profile is used if browser storage is unavailable. */ }
-    return createDefaultMeta();
+    const fresh = migrateMetaV1ToV2({ version: 1, shards: 0, upgrades: { vitality: 0, force: 0, ward: 0, secure: 0, pack: 0 }, stash: [], preparedItems: [], totalRuns: 0, totalRoomsCleared: 0, totalBossesDefeated: 0, totalDeaths: 0 }, legacyRun);
+    return fresh;
   }
 
   /** Removes only the active expedition. The persistent meta-profile is deliberately retained. */
@@ -138,6 +168,10 @@ export class SaveManager {
     if (!parsed || typeof parsed !== 'object' || !('state' in parsed)) throw new Error('This file is not an Ashen Veil save.');
     const envelope = parsed as SaveEnvelope;
     if (envelope.version !== SAVE_VERSION || !isValidRunState(envelope.state)) throw new Error('Save version or data structure is not supported.');
-    return { state: envelope.state, ...(isValidMetaProgression(envelope.meta) ? { meta: normalizeMetaProgression(envelope.meta) } : {}) };
+    const importedMeta = isValidMetaProgression(envelope.meta) ? normalizeMetaProgression(envelope.meta)
+      : envelope.meta && typeof envelope.meta === 'object' && (envelope.meta as { version?: unknown }).version === 1
+        ? migrateMetaV1ToV2(envelope.meta as MetaProgressionV1, envelope.state)
+        : migrateMetaV1ToV2({ version: 1, shards: 0, upgrades: { vitality: 0, force: 0, ward: 0, secure: 0, pack: 0 }, stash: [], preparedItems: [], totalRuns: 0, totalRoomsCleared: 0, totalBossesDefeated: 0, totalDeaths: 0 }, envelope.state);
+    return { state: envelope.state, meta: importedMeta };
   }
 }

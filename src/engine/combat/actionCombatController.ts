@@ -147,6 +147,14 @@ export class ActionCombatController {
   private readonly enemyBrains = new Map<string, EnemyBrain>();
   private selectedTargetId: string | null = null;
 
+  /** Reset transient targeting/guard state after a party swap without refreshing cooldowns. */
+  resetForCharacterSwap(): void {
+    this.dodgeRemaining = 0;
+    this.invulnerabilityRemaining = 0;
+    this.guardRemaining = 0;
+    this.selectedTargetId = null;
+  }
+
   reset(): void {
     this.basicCooldown = 0;
     this.skillCooldowns = { q: 0, e: 0, r: 0, t: 0 };

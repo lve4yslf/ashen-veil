@@ -84,6 +84,13 @@ export const CHARACTER_DEFINITIONS: Readonly<Record<CharacterId, CharacterDefini
   },
 };
 
+export const STARTER_WEAPON_BY_CHARACTER: Readonly<Record<CharacterId, string>> = {
+  'ashen-vanguard': 'ironwoodBlade',
+  'veilstrider': 'ironwoodBlade',
+  'thornweaver': 'ironwoodBlade',
+  'hollow-heir': 'ironwoodBlade',
+};
+
 export const DEFAULT_CHARACTER_ID: CharacterId = 'ashen-vanguard';
 export const CHARACTER_IDS = Object.keys(CHARACTER_DEFINITIONS) as CharacterId[];
 

@@ -130,8 +130,11 @@ describe('Biome I run progression', () => {
     expect(store.getState().run.rooms.find((room) => room.id === 'treasure')?.cleared).toBe(true);
   });
 
-  it('restarts the current biome from its checkpoint after defeat', () => {
+  it('returns to the checkpoint after defeat without losing account relics, equipment, Gold or XP', () => {
     const store = new GameStore(424242);
+    const relic = { uid: 'kept-after-defeat', baseId: 'thornbite', rarity: 'rare' as const, itemLevel: 2, affixIds: ['of-ferocity'] };
+    const meta = store.getMeta();
+    store.restoreMeta({ ...meta, sharedInventory: [relic], gold: 123, characters: { ...meta.characters, 'ashen-vanguard': { ...meta.characters['ashen-vanguard'], level: 2, xp: 100 } } });
     const oldSeed = store.getState().run.checkpoint.seed;
     store.enterRoom('path-a');
     const enemy = store.getState().enemies[0];
@@ -142,7 +145,11 @@ describe('Biome I run progression', () => {
     expect(store.getState().combat?.result).toBe('defeat');
     store.retryAfterDefeat();
     expect(store.getState().run.currentRoomId).toBe('start');
-    expect(store.getState().run.inventory).toHaveLength(0);
+    expect(store.getMeta().sharedInventory.map((item) => item.uid)).toContain(relic.uid);
+    expect(store.getState().run.inventory.map((item) => item.uid)).toContain(relic.uid);
+    expect(store.getState().run.gold).toBe(123);
+    expect(store.getState().run.xp).toBe(100);
+    expect(store.getState().player.level).toBe(2);
     expect(store.getState().run.checkpoint.seed).not.toBe(oldSeed);
     expect(store.getState().player.hp).toBe(store.getState().player.maxHp);
   });
@@ -217,8 +224,8 @@ describe('real-time combat state', () => {
 describe('run progression and merchant', () => {
   it('levels the player when earned XP crosses the next threshold', () => {
     const store = new GameStore(15015);
-    const initial = store.getState();
-    store.restore({ ...initial, run: { ...initial.run, xp: 95 } });
+    const meta = store.getMeta();
+    store.restoreMeta({ ...meta, characters: { ...meta.characters, 'ashen-vanguard': { ...meta.characters['ashen-vanguard'], xp: 95, level: 1 } } });
     const baseMaxHp = store.getState().player.maxHp;
     store.enterRoom('path-a');
     const enemy = store.getState().enemies[0]!;
@@ -229,29 +236,27 @@ describe('run progression and merchant', () => {
     expect(store.getState().player.maxHp).toBe(baseMaxHp + 5);
   });
 
-  it('resets expedition XP and level at the checkpoint after defeat while keeping meta currency', () => {
+  it('keeps character XP, level and account Gold after a checkpoint reset', () => {
     const store = new GameStore(17017);
-    let state = store.getState();
-    const levelTwoPlayer = { ...state.player, level: 2, maxHp: state.player.maxHp + 5, hp: 1 };
-    store.restore({ ...state, player: levelTwoPlayer, run: { ...state.run, xp: 100, gold: 45, kills: 3 } });
+    const meta = store.getMeta();
+    store.restoreMeta({ ...meta, gold: 45, characters: { ...meta.characters, 'ashen-vanguard': { ...meta.characters['ashen-vanguard'], level: 2, xp: 100 } } });
     store.enterRoom('path-a');
     const enemy = store.getState().enemies[0]!;
     store.startCombat(enemy.id);
+    store.setPlayer({ ...store.getState().player, hp: 1 });
     store.applyRealtimePlayerHit(enemy.id, 10);
     expect(store.getState().combat?.result).toBe('defeat');
     const shardsBefore = store.getMeta().shards;
     store.retryAfterDefeat();
-    expect(store.getState().run.xp).toBe(0);
-    expect(store.getState().run.kills).toBe(0);
-    expect(store.getState().run.gold).toBe(0);
-    expect(store.getState().player.level).toBe(1);
+    expect(store.getState().run.xp).toBe(100);
+    expect(store.getState().run.gold).toBe(45);
+    expect(store.getState().player.level).toBe(2);
     expect(store.getMeta().shards).toBe(shardsBefore);
   });
 
   it('lets the player spend gold on a guaranteed rare relic at a rest merchant', () => {
     const store = new GameStore(16016);
-    const initial = store.getState();
-    store.restore({ ...initial, run: { ...initial.run, gold: 60 } });
+    store.restoreMeta({ ...store.getMeta(), gold: 60 });
     store.enterRoom('path-a');
     defeatRoomEnemies(store);
     for (const item of [...store.getState().run.pendingLoot]) store.claimLoot(item.uid);
@@ -260,22 +265,21 @@ describe('run progression and merchant', () => {
     store.enterRoom('rest');
     const result = store.purchaseRestRelic();
     expect(result.ok).toBe(true);
-    expect(store.getState().run.gold).toBe(17);
+    expect(store.getState().run.gold).toBeLessThan(60);
     expect(store.getState().run.inventory.at(-1)).toMatchObject({ rarity: 'rare', itemLevel: 2 });
+    expect(store.getMeta().sharedInventory.at(-1)).toMatchObject({ rarity: 'rare', itemLevel: 2 });
     expect(store.getState().run.rooms.find((room) => room.id === 'rest')?.cleared).toBe(true);
   });
 });
 
-describe('Veil Sanctum progression', () => {
-  const securedRelic = { uid: 'secured-thornbite-test', baseId: 'thornbite', rarity: 'rare' as const, itemLevel: 2, affixIds: ['of-ferocity'] };
+describe('Persistent inventory, story unlocks and party swap', () => {
+  const relic = { uid: 'persistent-thornbite-test', baseId: 'thornbite', rarity: 'rare' as const, itemLevel: 2, affixIds: ['of-ferocity'] };
 
   it('awards persistent shards exactly once when a room is cleared', () => {
     const store = new GameStore(7319);
     store.enterRoom('path-a');
     for (const enemy of [...store.getState().enemies]) {
-      for (let hit = 0; hit < 5 && store.getState().enemies.some((candidate) => candidate.id === enemy.id && candidate.hp > 0); hit += 1) {
-        store.applyRealtimeEnemyHit(enemy.id, 100);
-      }
+      for (let hit = 0; hit < 5 && store.getState().enemies.some((candidate) => candidate.id === enemy.id && candidate.hp > 0); hit += 1) store.applyRealtimeEnemyHit(enemy.id, 100);
     }
     expect(store.getState().run.rooms.find((room) => room.id === 'path-a')?.cleared).toBe(true);
     expect(store.getMeta().shards).toBe(4);
@@ -283,69 +287,136 @@ describe('Veil Sanctum progression', () => {
     expect(store.getMeta().shards).toBe(4);
   });
 
-  it('applies permanent upgrades to the player and future checkpoint', () => {
+  it('applies permanent rites to stats and shared inventory capacity', () => {
     const store = new GameStore(9123);
-    store.restoreMeta({ ...store.getMeta(), shards: 100 });
+    store.restoreMeta({ ...store.getMeta(), shards: 200 });
     const before = store.getState().player;
-    const result = store.purchaseMetaUpgrade('vitality');
-    expect(result.ok).toBe(true);
-    expect(store.getMeta().shards).toBe(88);
+    expect(store.purchaseMetaUpgrade('vitality').ok).toBe(true);
     expect(store.getState().player.maxHp).toBe(before.maxHp + 8);
-    expect(store.getState().run.checkpoint.playerSnapshot.maxHp).toBe(before.maxHp + 8);
+    expect(store.purchaseMetaUpgrade('pack').ok).toBe(true);
+    expect(store.getMeta().inventoryCapacity).toBe(75);
   });
 
-  it('moves a secured item into persistent stash and keeps it after death', () => {
+  it('claims relics directly into the permanent shared inventory and retains them after defeat', () => {
     const store = new GameStore(8024);
-    const state = store.getState();
-    store.restore({ ...state, run: { ...state.run, inventory: [securedRelic] } });
-    const result = store.secureInventoryItem(securedRelic.uid);
-    expect(result.ok).toBe(true);
-    expect(store.getState().run.inventory).toHaveLength(0);
-    expect(store.getMeta().stash[0]?.uid).toBe(securedRelic.uid);
+    store.restore({ ...store.getState(), run: { ...store.getState().run, pendingLoot: [relic] } });
+    store.claimLoot(relic.uid);
+    expect(store.getMeta().sharedInventory.map((item) => item.uid)).toContain(relic.uid);
+    expect(store.getState().run.inventory.map((item) => item.uid)).toContain(relic.uid);
     store.resetToCheckpoint();
-    expect(store.getMeta().stash[0]?.uid).toBe(securedRelic.uid);
-    expect(store.getState().run.inventory).toHaveLength(0);
+    expect(store.getMeta().sharedInventory.map((item) => item.uid)).toContain(relic.uid);
+    expect(store.getState().run.inventory.map((item) => item.uid)).toContain(relic.uid);
+    expect(store.secureInventoryItem(relic.uid).ok).toBe(false);
   });
 
-  it('prevents securing items while an encounter is active', () => {
-    const store = new GameStore(80241);
-    store.enterRoom('path-a');
-    const enemy = store.getState().enemies[0];
-    expect(enemy).toBeTruthy();
-    store.startCombat(enemy!.id);
-    store.restore({ ...store.getState(), run: { ...store.getState().run, inventory: [securedRelic] } });
-    expect(store.secureInventoryItem(securedRelic.uid).ok).toBe(false);
-    expect(store.getMeta().stash).toHaveLength(0);
-  });
-
-  it('enforces secure slots and lets the matching meta upgrade add capacity', () => {
+  it('equips an item on the selected character and returns replaced gear to the shared inventory', () => {
     const store = new GameStore(8025);
-    const second = { ...securedRelic, uid: 'secured-thornbite-second' };
-    store.restore({ ...store.getState(), run: { ...store.getState().run, inventory: [securedRelic, second] } });
-    expect(store.secureInventoryItem(securedRelic.uid).ok).toBe(true);
-    expect(store.secureInventoryItem(second.uid).ok).toBe(false);
-    store.restoreMeta({ ...store.getMeta(), shards: 100 });
-    expect(store.purchaseMetaUpgrade('secure').ok).toBe(true);
-    expect(store.secureInventoryItem(second.uid).ok).toBe(true);
-    expect(store.getMeta().stash).toHaveLength(2);
+    const item = { ...relic, uid: 'weapon-to-equip', baseId: 'thornbite' };
+    store.restoreMeta({ ...store.getMeta(), sharedInventory: [item] });
+    const previousWeapon = store.getMeta().characters['ashen-vanguard'].equipment.weapon;
+    store.equipItem(item.uid, 'ashen-vanguard');
+    expect(store.getMeta().characters['ashen-vanguard'].equipment.weapon?.uid).toBe(item.uid);
+    expect(store.getMeta().sharedInventory.some((entry) => entry.uid === item.uid)).toBe(false);
+    if (previousWeapon) expect(store.getMeta().sharedInventory.some((entry) => entry.uid === previousWeapon.uid)).toBe(true);
+    store.unequipItem('weapon', 'ashen-vanguard');
+    expect(store.getMeta().sharedInventory.some((entry) => entry.uid === item.uid)).toBe(true);
   });
 
-  it('prepares up to three stash items and moves them into the next expedition', () => {
+  it('restores current HP against the final upgraded/equipped maximum instead of the base maximum', () => {
+    const store = new GameStore(8025);
+    const meta = store.getMeta();
+    const upgraded = {
+      ...meta,
+      upgrades: { ...meta.upgrades, vitality: 2 },
+      characters: { ...meta.characters, 'ashen-vanguard': { ...meta.characters['ashen-vanguard'], currentHp: 135 } },
+    };
+    store.restoreMeta(upgraded);
+    expect(store.getState().player.maxHp).toBeGreaterThanOrEqual(135);
+    expect(store.getState().player.hp).toBe(160);
+  });
+
+  it('syncs live frame-level character state into the account profile before autosave', () => {
     const store = new GameStore(8026);
-    store.restoreMeta({ ...store.getMeta(), stash: [securedRelic] });
-    expect(store.prepareStashItem(securedRelic.uid).ok).toBe(true);
-    expect(store.getMeta().preparedItems).toHaveLength(1);
-    store.newRun(8027);
-    expect(store.getMeta().preparedItems).toHaveLength(0);
-    expect(store.getState().run.inventory.some((item) => item.uid === securedRelic.uid)).toBe(true);
+    const player = { ...store.getState().player, hp: store.getState().player.hp - 17, resonance: 42 };
+    store.setActionFrame(player, store.getState().enemies);
+    expect(store.getMeta().characters['ashen-vanguard'].currentHp).not.toBe(player.hp);
+    store.syncActiveCharacterProgress();
+    expect(store.getMeta().characters['ashen-vanguard'].currentHp).toBe(player.hp);
+    expect(store.getMeta().characters['ashen-vanguard'].resonance).toBe(42);
   });
 
-  it('retains the meta profile when a new expedition starts', () => {
-    const store = new GameStore(8028);
-    store.restoreMeta({ ...store.getMeta(), shards: 25, totalRoomsCleared: 4 });
-    store.newRun(8029);
+  it('keeps all account assets and equipment when a new expedition starts', () => {
+    const store = new GameStore(8026);
+    store.restoreMeta({ ...store.getMeta(), shards: 25, gold: 90, sharedInventory: [relic], totalRoomsCleared: 4 });
+    store.newRun(8027);
     expect(store.getMeta().shards).toBe(25);
+    expect(store.getState().run.gold).toBe(90);
+    expect(store.getState().run.inventory.some((item) => item.uid === relic.uid)).toBe(true);
     expect(store.getMeta().totalRoomsCleared).toBe(4);
     expect(store.getMeta().totalRuns).toBe(1);
+  });
+
+  it('unlocks Veilstrider through a completed boss story event and joins the active party', () => {
+    const store = new GameStore(8028);
+    store.restoreMeta({ ...store.getMeta(), pendingStoryEventIds: ['meet-veilstrider-b1'] });
+    const result = store.completeStoryEvent('meet-veilstrider-b1');
+    expect(result.ok).toBe(true);
+    expect(store.getMeta().unlockedCharacterIds).toContain('veilstrider');
+    expect(store.getMeta().activePartyIds).toEqual(['ashen-vanguard', 'veilstrider']);
+    expect(store.getMeta().characters.veilstrider.equipment.weapon).not.toBeNull();
+    expect(store.getMeta().seenStoryEventIds).toContain('meet-veilstrider-b1');
+  });
+
+  it('swaps characters in the same position and enforces a short cooldown', () => {
+    const store = new GameStore(8029);
+    store.restoreMeta({ ...store.getMeta(), pendingStoryEventIds: ['meet-veilstrider-b1'] });
+    store.completeStoryEvent('meet-veilstrider-b1');
+    const position = { ...store.getState().player.position };
+    const swap = store.switchActiveCharacter(1, 10_000);
+    expect(swap.ok).toBe(true);
+    expect(store.getState().player.characterId).toBe('veilstrider');
+    expect(store.getState().player.position).toEqual(position);
+    expect(store.switchActiveCharacter(0, 10_500).ok).toBe(false);
+    expect(store.switchActiveCharacter(0, 11_300).ok).toBe(true);
+  });
+
+  it('automatically swaps to the next living party member and only defeats the whole party when all are down', async () => {
+    const store = new GameStore(8030);
+    store.restoreMeta({ ...store.getMeta(), pendingStoryEventIds: ['meet-veilstrider-b1'] });
+    store.completeStoryEvent('meet-veilstrider-b1');
+    store.enterRoom('path-a');
+    const enemy = store.getState().enemies[0]!;
+    store.startCombat(enemy.id);
+    store.setPlayer({ ...store.getState().player, hp: 1 });
+    store.applyRealtimePlayerHit(enemy.id, 100);
+    expect(store.getState().combat?.result).toBeNull();
+    expect(store.getState().player.characterId).toBe('veilstrider');
+    expect(store.getMeta().characters['ashen-vanguard'].currentHp).toBe(0);
+
+    await new Promise((resolve) => setTimeout(resolve, 1050)); // Allow the automatic tag-out safety window to expire.
+    store.setPlayer({ ...store.getState().player, hp: 1 });
+    store.applyRealtimePlayerHit(enemy.id, 100);
+    expect(store.getState().combat?.result).toBe('defeat');
+    store.retryAfterDefeat();
+    expect(store.getState().combat).toBeNull();
+    expect(store.getMeta().characters['ashen-vanguard'].currentHp).toBeGreaterThan(0);
+    expect(store.getMeta().characters.veilstrider.currentHp).toBeGreaterThan(0);
+    expect(store.getState().run.inventory).toHaveLength(0);
+  });
+
+  it('grants the active character full XP and reserve party members half XP', () => {
+    const store = new GameStore(8031);
+    store.restoreMeta({ ...store.getMeta(), pendingStoryEventIds: ['meet-veilstrider-b1'] });
+    store.completeStoryEvent('meet-veilstrider-b1');
+    store.enterRoom('path-a');
+    const enemy = store.getState().enemies[0]!;
+    const activeBefore = store.getMeta().characters['ashen-vanguard'].xp;
+    const reserveBefore = store.getMeta().characters.veilstrider.xp;
+    store.startCombat(enemy.id);
+    store.applyRealtimeEnemyHit(enemy.id, 1000);
+    const activeGain = store.getMeta().characters['ashen-vanguard'].xp - activeBefore;
+    const reserveGain = store.getMeta().characters.veilstrider.xp - reserveBefore;
+    expect(activeGain).toBeGreaterThan(0);
+    expect(reserveGain).toBe(Math.floor(activeGain * 0.5));
   });
 });

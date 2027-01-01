@@ -2,6 +2,45 @@
 
 All notable changes to **Ashen Veil** are documented in this file.
 
+## [0.11.0] — Persistent Inventory & Story-based Party System (Specification 1)
+
+### Persistent Account Progression
+- Migrated the meta profile to version 2 with account-wide Gold, shared inventory, inventory capacity, unlocked characters, active party and per-character progress.
+- Claimed loot now moves directly into the permanent shared inventory; full-capacity rewards remain pending until the player makes room.
+- Character equipment is stored independently per character. A UID can exist only once across shared inventory and all character equipment.
+- Gold, XP and level persist after defeat, checkpoint reset and new expeditions. RunState inventory/equipment/gold/xp remain compatibility mirrors while MetaProgression is the source of truth.
+- Replaced the old Secure upgrade with Fortune's Gaze (+3% magic find per rank); Wayfarer's Harness increases shared capacity from 60 to 120 slots.
+- Restored old Secure-rank costs as Veil Shards during migration (ranks 1–3 refund 20/52/100 Shards).
+
+### Save Migration
+- Added MetaProgression v1 → v2 migration from the legacy IndexedDB and localStorage keys.
+- Merges v1 stash, prepared relics and active-run inventory with UID de-duplication; moves active-run equipment and character XP/level into the persistent character profile.
+- Supplies starter weapons for newly migrated recruits and preserves previously unlocked characters. Veteran profiles with at least three recorded boss defeats keep the complete roster.
+- Preserves already-earned character unlock events as seen so migrated veteran profiles do not replay unlock rewards.
+- Keeps `active-run` and `meta-profile` writes serialized through the shared save queue and the same IndexedDB transaction when saving an expedition. Completed runs with an unfinished story/reward screen remain resumable after reload.
+
+### Story Roster & Tag-team Combat
+- New profiles begin with Ashen Vanguard only. Veilstrider, Thornweaver and Hollow Heir join through data-driven post-boss story events after Biomes I, II and III.
+- Added StoryModalView and pending/seen story event persistence; recruits receive a starter weapon and join the party automatically while a slot is available.
+- Added character switching with keys 1–4 and Party Dock portraits/HP/down states. Manual swaps have a 1.2s cooldown; automatic tag-out on a downed character grants a 1s safety window.
+- Defeat occurs only when every active party member is down. Checkpoint reset restores the party and keeps all account assets, Gold, XP and levels.
+- Rest rooms fully heal living party members and revive fallen members at 50% HP. Active characters receive 100% XP; reserves receive 50%.
+- Skill cooldowns are not reset by tag swaps; transient target/guard input is cleared to prevent stale actions carrying to the incoming character.
+
+### UI Integration
+- Rebuilt Inventory around per-character equipment tabs and the account-wide shared inventory with filtering, sorting and stat comparison.
+- Updated Veil Sanctum to show permanent upgrades, shared vault and party roster; removed Secure/Prepared Relic actions from the active flow.
+- Added story-unlock states to character selection and a persistent Party Dock during gameplay.
+- Kept the v0.10.0 Dark Fantasy UI redesign, six biomes, Endless Rift, combat targeting and all existing content.
+
+### Verification
+- Strict TypeScript check passed for app and test source using a temporary Vitest declaration shim because npm dependencies were incomplete.
+- 17 independent runtime integration checks passed, including v1 migration, Shard refund, persistent assets after checkpoint reset, story unlock, swap cooldown, automatic tag-out, rest recovery, reserve XP and defeat only after the full active party is down.
+- Static HTML/asset checks and ZIP integrity were run before packaging.
+- Official Vitest CLI and Vite production build could not be run in this environment: npm installation timed out and left incomplete dependencies. Run `npm install` and `npm run verify` locally.
+
+---
+
 ## [0.10.0] — UI Redesign: Dark Fantasy Action RPG (Specification 2)
 
 ### Implemented
@@ -60,6 +99,45 @@ All notable changes to **Ashen Veil** are documented in this file.
 # Changelog — Ashen Veil
 
 All notable changes to **Ashen Veil** are documented in this file.
+
+## [0.11.0] — Persistent Inventory & Story-based Party System (Specification 1)
+
+### Persistent Account Progression
+- Migrated the meta profile to version 2 with account-wide Gold, shared inventory, inventory capacity, unlocked characters, active party and per-character progress.
+- Claimed loot now moves directly into the permanent shared inventory; full-capacity rewards remain pending until the player makes room.
+- Character equipment is stored independently per character. A UID can exist only once across shared inventory and all character equipment.
+- Gold, XP and level persist after defeat, checkpoint reset and new expeditions. RunState inventory/equipment/gold/xp remain compatibility mirrors while MetaProgression is the source of truth.
+- Replaced the old Secure upgrade with Fortune's Gaze (+3% magic find per rank); Wayfarer's Harness increases shared capacity from 60 to 120 slots.
+- Restored old Secure-rank costs as Veil Shards during migration (ranks 1–3 refund 20/52/100 Shards).
+
+### Save Migration
+- Added MetaProgression v1 → v2 migration from the legacy IndexedDB and localStorage keys.
+- Merges v1 stash, prepared relics and active-run inventory with UID de-duplication; moves active-run equipment and character XP/level into the persistent character profile.
+- Supplies starter weapons for newly migrated recruits and preserves previously unlocked characters. Veteran profiles with at least three recorded boss defeats keep the complete roster.
+- Preserves already-earned character unlock events as seen so migrated veteran profiles do not replay unlock rewards.
+- Keeps `active-run` and `meta-profile` writes serialized through the shared save queue and the same IndexedDB transaction when saving an expedition. Completed runs with an unfinished story/reward screen remain resumable after reload.
+
+### Story Roster & Tag-team Combat
+- New profiles begin with Ashen Vanguard only. Veilstrider, Thornweaver and Hollow Heir join through data-driven post-boss story events after Biomes I, II and III.
+- Added StoryModalView and pending/seen story event persistence; recruits receive a starter weapon and join the party automatically while a slot is available.
+- Added character switching with keys 1–4 and Party Dock portraits/HP/down states. Manual swaps have a 1.2s cooldown; automatic tag-out on a downed character grants a 1s safety window.
+- Defeat occurs only when every active party member is down. Checkpoint reset restores the party and keeps all account assets, Gold, XP and levels.
+- Rest rooms fully heal living party members and revive fallen members at 50% HP. Active characters receive 100% XP; reserves receive 50%.
+- Skill cooldowns are not reset by tag swaps; transient target/guard input is cleared to prevent stale actions carrying to the incoming character.
+
+### UI Integration
+- Rebuilt Inventory around per-character equipment tabs and the account-wide shared inventory with filtering, sorting and stat comparison.
+- Updated Veil Sanctum to show permanent upgrades, shared vault and party roster; removed Secure/Prepared Relic actions from the active flow.
+- Added story-unlock states to character selection and a persistent Party Dock during gameplay.
+- Kept the v0.10.0 Dark Fantasy UI redesign, six biomes, Endless Rift, combat targeting and all existing content.
+
+### Verification
+- Strict TypeScript check passed for app and test source using a temporary Vitest declaration shim because npm dependencies were incomplete.
+- 17 independent runtime integration checks passed, including v1 migration, Shard refund, persistent assets after checkpoint reset, story unlock, swap cooldown, automatic tag-out, rest recovery, reserve XP and defeat only after the full active party is down.
+- Static HTML/asset checks and ZIP integrity were run before packaging.
+- Official Vitest CLI and Vite production build could not be run in this environment: npm installation timed out and left incomplete dependencies. Run `npm install` and `npm run verify` locally.
+
+---
 
 ## [0.8.0] — Phase 6: World Expansion (Playable Biomes II–III)
 

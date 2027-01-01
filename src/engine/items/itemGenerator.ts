@@ -9,9 +9,18 @@ export const BIOME_ONE_RARITY_WEIGHTS: Readonly<Record<Rarity, number>> = {
 const AFFIX_COUNT: Readonly<Record<Rarity, number>> = { common: 0, uncommon: 1, rare: 2, epic: 3, legendary: 4 };
 const ITEM_IDS = Object.keys(BASE_ITEMS);
 
-export function rollRarity(rng: SeededRng, biomeIndex = 1): Rarity {
-  const weights = getBiomeDefinition(biomeIndex).rarityWeights;
-  const roll = rng.next() * 100;
+export function rollRarity(rng: SeededRng, biomeIndex = 1, magicFind = 0): Rarity {
+  const base = getBiomeDefinition(biomeIndex).rarityWeights;
+  const boost = Math.max(0, Math.min(0.5, magicFind));
+  const weights = {
+    common: Math.max(5, base.common * (1 - boost * 2)),
+    uncommon: base.uncommon * (1 + boost * 0.7),
+    rare: base.rare * (1 + boost * 1.6),
+    epic: base.epic * (1 + boost * 2.2),
+    legendary: base.legendary * (1 + boost * 3),
+  };
+  const total = Object.values(weights).reduce((sum, value) => sum + value, 0);
+  const roll = rng.next() * total;
   let cursor = 0;
   for (const rarity of Object.keys(weights) as Rarity[]) {
     cursor += weights[rarity];
@@ -20,10 +29,10 @@ export function rollRarity(rng: SeededRng, biomeIndex = 1): Rarity {
   return 'common';
 }
 
-export function rollItem(rng: SeededRng, itemLevel = 1, forceRarity?: Rarity, curseChance = 0.035, biomeIndex = 1): ItemInstance {
+export function rollItem(rng: SeededRng, itemLevel = 1, forceRarity?: Rarity, curseChance = 0.035, biomeIndex = 1, magicFind = 0): ItemInstance {
   const validBases = ITEM_IDS.map((id) => BASE_ITEMS[id]).filter((item): item is NonNullable<typeof item> => Boolean(item && item.minBiome <= biomeIndex && item.maxBiome >= biomeIndex));
   const base = rng.pick(validBases);
-  const rarity = forceRarity ?? rollRarity(rng, biomeIndex);
+  const rarity = forceRarity ?? rollRarity(rng, biomeIndex, magicFind);
   const allowed = AFFIXES.filter((affix) => affix.allowedSlots.includes(base.slot) && affix.minItemLevel <= itemLevel);
   const affixIds = chooseAffixes(rng, allowed, AFFIX_COUNT[rarity]);
   const curse = rng.next() < curseChance ? rng.pick(CURSES) : undefined;
@@ -54,10 +63,10 @@ function chooseAffixes(rng: SeededRng, pool: readonly AffixDef[], count: number)
   return selected;
 }
 
-export function rollRoomRewards(rng: SeededRng, roomType: RoomType, enemyTier?: 'normal' | 'elite' | 'boss', minimumItemLevel = 1, biomeIndex = 1): ItemInstance[] {
-  if (roomType === 'treasure') return [rollItem(rng, Math.max(1, minimumItemLevel), undefined, 0.08, biomeIndex), rollItem(rng, Math.max(1, minimumItemLevel), undefined, 0.08, biomeIndex)];
-  if (roomType === 'boss') { const level = Math.max(2, minimumItemLevel); return [rollItem(rng, level, 'rare', 0.12, biomeIndex), rollItem(rng, level, undefined, 0.12, biomeIndex)]; }
-  if (roomType === 'elite' || enemyTier === 'elite') return rng.next() < 0.7 ? [rollItem(rng, Math.max(2, minimumItemLevel), undefined, 0.08, biomeIndex)] : [];
-  if (enemyTier === 'normal' && rng.next() < 0.15) return [rollItem(rng, Math.max(1, minimumItemLevel), undefined, 0.035, biomeIndex)];
+export function rollRoomRewards(rng: SeededRng, roomType: RoomType, enemyTier?: 'normal' | 'elite' | 'boss', minimumItemLevel = 1, biomeIndex = 1, magicFind = 0): ItemInstance[] {
+  if (roomType === 'treasure') return [rollItem(rng, Math.max(1, minimumItemLevel), undefined, 0.08, biomeIndex, magicFind), rollItem(rng, Math.max(1, minimumItemLevel), undefined, 0.08, biomeIndex, magicFind)];
+  if (roomType === 'boss') { const level = Math.max(2, minimumItemLevel); return [rollItem(rng, level, 'rare', 0.12, biomeIndex, magicFind), rollItem(rng, level, undefined, 0.12, biomeIndex, magicFind)]; }
+  if (roomType === 'elite' || enemyTier === 'elite') return rng.next() < 0.7 ? [rollItem(rng, Math.max(2, minimumItemLevel), undefined, 0.08, biomeIndex, magicFind)] : [];
+  if (enemyTier === 'normal' && rng.next() < 0.15) return [rollItem(rng, Math.max(1, minimumItemLevel), undefined, 0.035, biomeIndex, magicFind)];
   return [];
 }

@@ -17,11 +17,12 @@
           <span class="character-mark"><img id="hud-player-portrait" src="/assets/characters/ashen-vanguard.webp" alt="" /></span>
           <span class="hud-character-copy"><strong id="hud-character-name">THE WANDERER</strong><small id="hud-character-level">LEVEL 01</small><small id="hud-character-xp">0 / 100 XP</small><i class="hud-xp-track"><b id="hud-character-xp-fill"></b></i></span>
         </section>
-        <section id="hud-health" class="hud-health hidden">
+        <section id="hud-health" class="hud-health">
           <div class="hud-line"><span>VITALITY</span><strong id="hud-health-value">100 / 100</strong></div>
           <div class="health-track"><span id="hud-health-trail" class="health-trail"></span><span id="hud-health-fill" class="health-fill"></span></div>
-          <div class="hud-line hud-meta-line"><span>GOLD</span><strong id="hud-gold-value">0 G</strong></div>
+          <div class="hud-line hud-meta-line"><span>ACCOUNT GOLD</span><strong id="hud-gold-value">0 G</strong></div>
         </section>
+        <div id="party-dock" class="party-dock" aria-label="Active party"></div>
         <div id="hud-fps" class="hud-metric hidden"><span>SYSTEM</span><strong id="hud-fps-value">— FPS</strong></div>
         <div id="hud-position" class="hud-metric hidden"><span>POSITION</span><strong id="hud-position-value">—</strong></div>
       </div>
@@ -81,7 +82,7 @@
             <label class="menu-link import-label" for="import-save-input">IMPORT LOCAL SAVE</label>
             <input id="import-save-input" class="visually-hidden" type="file" accept="application/json,.json" />
           </div>
-          <span class="menu-version">VERSION 0.10.0 · THE WORLD BEYOND THE VEIL</span>
+          <span class="menu-version">VERSION 0.11.0 · THE WORLD BEYOND THE VEIL</span>
         </div>
 
         <section id="expedition-setup" class="expedition-setup hidden" aria-label="Expedition setup">
@@ -125,13 +126,13 @@
 
       <section id="hub-overlay" class="screen-overlay modal-layer hidden" aria-label="The Veil Sanctum">
         <div class="lore-panel hub-panel">
-          <header class="modal-heading"><div><span class="eyebrow">META PROGRESSION / PERSISTENT SANCTUM</span><h2>The Veil Sanctum</h2><p>What is secured here will outlive any failed expedition.</p></div><button id="hub-close" class="close-button" type="button" aria-label="Close sanctum">×</button></header>
-          <section class="hub-wallet"><div><span class="eyebrow">PERSISTENT CURRENCY</span><strong id="hub-shard-count">0000</strong><small>VEIL SHARDS</small></div><p id="hub-record">0 EXPEDITIONS · 0 ROOMS CLEARED · 0 BOSSES · 0 FALLS</p></section>
-          <nav class="panel-tabs" aria-label="Sanctum sections"><button type="button" class="panel-tab selected" role="tab" aria-selected="true" data-tab-group="hub" data-tab-target="rites">PERMANENT RITES</button><button type="button" class="panel-tab" role="tab" aria-selected="false" data-tab-group="hub" data-tab-target="vault">RELIC VAULT</button><button type="button" class="panel-tab" role="tab" aria-selected="false" data-tab-group="hub" data-tab-target="prepared">PREPARED RELICS</button></nav>
+          <header class="modal-heading"><div><span class="eyebrow">ACCOUNT PROGRESSION / THE VEIL SANCTUM</span><h2>The Veil Sanctum</h2><p>Relics, gold and character growth remain yours beyond every expedition.</p></div><button id="hub-close" class="close-button" type="button" aria-label="Close sanctum">×</button></header>
+          <section class="hub-wallet"><div><span class="eyebrow">VEIL SHARDS</span><strong id="hub-shard-count">0000</strong><small>PERMANENT CURRENCY</small></div><div class="hub-gold-wallet"><span class="eyebrow">ACCOUNT GOLD</span><strong id="hub-gold-count">0 G</strong><small>MERCHANTS & SERVICES</small></div><p id="hub-record">0 EXPEDITIONS · 0 ROOMS CLEARED · 0 BOSSES · 0 FALLS</p></section>
+          <nav class="panel-tabs" aria-label="Sanctum sections"><button type="button" class="panel-tab selected" role="tab" aria-selected="true" data-tab-group="hub" data-tab-target="rites">PERMANENT RITES</button><button type="button" class="panel-tab" role="tab" aria-selected="false" data-tab-group="hub" data-tab-target="vault">SHARED VAULT</button><button type="button" class="panel-tab" role="tab" aria-selected="false" data-tab-group="hub" data-tab-target="party">PARTY ROSTER</button></nav>
           <section class="hub-section sanctum-pane" role="tabpanel" data-tab-panel="hub:rites"><div class="hub-section-heading"><div><span class="eyebrow">PERMANENT RITES</span><h3>Sanctum Upgrades</h3></div><small>SPEND VEIL SHARDS</small></div><div id="hub-upgrades" class="hub-upgrade-grid"></div></section>
-          <section class="hub-section sanctum-pane hidden" role="tabpanel" data-tab-panel="hub:vault"><div class="hub-section-heading"><div><span class="eyebrow">PERSISTENT STORAGE</span><h3>Relic Vault</h3></div><small id="hub-stash-capacity">0 / 36 STORED</small></div><div class="vault-controls"><label>RARITY <select id="hub-vault-filter"><option value="all">ALL</option><option value="common">COMMON</option><option value="uncommon">UNCOMMON</option><option value="rare">RARE</option><option value="epic">EPIC</option><option value="legendary">LEGENDARY</option></select></label><label>SORT <select id="hub-vault-sort"><option value="newest">RECENT</option><option value="rarity">RARITY</option><option value="item-level">ITEM LEVEL</option></select></label></div><div id="hub-stash-list" class="hub-item-list"></div></section>
-          <section class="hub-section sanctum-pane hidden" role="tabpanel" data-tab-panel="hub:prepared"><div class="hub-section-heading"><div><span class="eyebrow">NEXT EXPEDITION</span><h3>Prepared Relics</h3></div><small id="hub-prepared-capacity">0 / 3 PREPARED</small></div><p class="hub-note">Prepare up to three stored items. They enter your backpack when you begin a new expedition.</p><div id="hub-prepared-list" class="hub-item-list"></div></section>
-          <footer class="panel-note">VEIL SHARDS, UPGRADES AND STORED RELICS PERSIST BETWEEN RUNS ON THIS DEVICE.</footer>
+          <section class="hub-section sanctum-pane hidden" role="tabpanel" data-tab-panel="hub:vault"><div class="hub-section-heading"><div><span class="eyebrow">ACCOUNT-WIDE STORAGE</span><h3>Shared Relic Vault</h3></div><small id="hub-inventory-capacity">0 / 60 ACCOUNT RELICS</small></div><div class="vault-controls"><label>RARITY <select id="hub-vault-filter"><option value="all">ALL</option><option value="common">COMMON</option><option value="uncommon">UNCOMMON</option><option value="rare">RARE</option><option value="epic">EPIC</option><option value="legendary">LEGENDARY</option></select></label><label>SORT <select id="hub-vault-sort"><option value="newest">RECENT</option><option value="rarity">RARITY</option><option value="item-level">ITEM LEVEL</option></select></label></div><div id="hub-shared-inventory" class="hub-item-list"></div><p class="hub-note">Every claimed relic is stored here permanently. Equipped items remain assigned to their character.</p></section>
+          <section class="hub-section sanctum-pane hidden" role="tabpanel" data-tab-panel="hub:party"><div class="hub-section-heading"><div><span class="eyebrow">STORY-BOUND ALLIES</span><h3>Party Roster</h3></div><small id="hub-party-count">1 / 4 RECRUITED</small></div><div id="hub-party-roster" class="party-roster-grid"></div></section>
+          <footer class="panel-note">SHARED INVENTORY, CHARACTER EQUIPMENT, GOLD AND CHARACTER PROGRESS PERSIST BETWEEN EXPEDITIONS.</footer>
         </div>
       </section>
 
@@ -145,21 +146,21 @@
 
       <section id="inventory-overlay" class="screen-overlay modal-layer hidden" aria-label="Inventory and equipment">
         <div class="lore-panel inventory-panel">
-          <header class="modal-heading"><div><span class="eyebrow">FIELD KIT / VESSEL</span><h2>Inventory & Character</h2><p id="inventory-summary">12 slots available</p></div><button class="close-button" data-close="inventory-overlay" type="button" aria-label="Close inventory">×</button></header>
+          <header class="modal-heading"><div><span class="eyebrow">ACCOUNT ARMORY / CHARACTER LOADOUT</span><h2>Inventory & Equipment</h2><p id="inventory-summary">0 / 60 shared relics</p></div><button class="close-button" data-close="inventory-overlay" type="button" aria-label="Close inventory">×</button></header>
           <div class="inventory-layout inventory-layout-three">
-            <section class="paperdoll-section"><div class="section-label">CURRENT VESSEL</div><div id="character-overview" class="character-overview"></div><div id="stat-summary" class="stat-summary"></div></section>
-            <section class="equipment-section"><div class="section-label">EQUIPPED RELICS</div><div id="equipment-grid" class="equipment-grid"></div></section>
-            <section class="pack-section"><div class="section-label">CARRIED ITEMS <span id="pack-count">00 / 12</span></div><div class="pack-filters"><label>TYPE<select id="inventory-slot-filter"><option value="all">ALL ITEMS</option><option value="weapon">WEAPONS</option><option value="armor">ARMOR</option><option value="accessory">ACCESSORIES</option></select></label><label>RARITY<select id="inventory-rarity-filter"><option value="all">ALL</option><option value="common">COMMON</option><option value="uncommon">UNCOMMON</option><option value="rare">RARE</option><option value="epic">EPIC</option><option value="legendary">LEGENDARY</option></select></label><label>SORT<select id="inventory-sort"><option value="newest">NEWEST</option><option value="rarity">RARITY</option><option value="item-level">ITEM LEVEL</option></select></label></div><div id="inventory-grid" class="inventory-grid"></div></section>
+            <section class="paperdoll-section"><div class="section-label">UNLOCKED CHARACTERS</div><div id="inventory-character-tabs" class="inventory-character-tabs"></div><div class="section-label">CHARACTER SHEET</div><div id="character-overview" class="character-overview"></div><div id="stat-summary" class="stat-summary"></div></section>
+            <section class="equipment-section"><div class="section-label">PERSONAL EQUIPMENT</div><div id="equipment-grid" class="equipment-grid"></div></section>
+            <section class="pack-section"><div class="section-label">SHARED INVENTORY <span id="pack-count">00 / 60</span></div><div class="pack-filters"><label>TYPE<select id="inventory-slot-filter"><option value="all">ALL ITEMS</option><option value="weapon">WEAPONS</option><option value="armor">ARMOR</option><option value="accessory">ACCESSORIES</option></select></label><label>RARITY<select id="inventory-rarity-filter"><option value="all">ALL</option><option value="common">COMMON</option><option value="uncommon">UNCOMMON</option><option value="rare">RARE</option><option value="epic">EPIC</option><option value="legendary">LEGENDARY</option></select></label><label>SORT<select id="inventory-sort"><option value="newest">NEWEST</option><option value="rarity">RARITY</option><option value="item-level">ITEM LEVEL</option></select></label></div><div id="inventory-grid" class="inventory-grid"></div></section>
           </div>
-          <footer class="panel-note">SELECT AN ITEM TO EQUIP OR DISCARD · RINGS MAY USE EITHER RING SLOT</footer>
+          <footer class="panel-note">EQUIPMENT IS SAVED PER CHARACTER · ITEMS IN THE SHARED INVENTORY ARE NEVER LOST ON DEFEAT</footer>
         </div>
       </section>
 
       <section id="reward-overlay" class="screen-overlay modal-layer hidden" aria-label="Room rewards">
         <div class="lore-panel reward-panel">
-          <header class="modal-heading"><div><span class="eyebrow">RELICS RECOVERED</span><h2 id="reward-title">A Cache Beneath the Roots</h2><p id="reward-copy">Choose what to carry onward.</p></div><button class="close-button" data-close="reward-overlay" type="button" aria-label="Close rewards">×</button></header>
+          <header class="modal-heading"><div><span class="eyebrow">RELICS RECOVERED</span><h2 id="reward-title">A Cache Beneath the Roots</h2><p id="reward-copy">Claim relics into your permanent shared inventory.</p></div><button class="close-button" data-close="reward-overlay" type="button" aria-label="Close rewards">×</button></header>
           <div id="reward-list" class="reward-list"></div>
-          <footer class="reward-footer"><span class="panel-note">CARRIED ITEMS ARE LOST IF THE EXPEDITION ENDS BEFORE THE BIOME IS CLEARED.</span><button id="leave-loot-button" class="small-action" type="button">LEAVE REMAINING RELICS</button></footer>
+          <footer class="reward-footer"><span class="panel-note">CLAIMED RELICS ARE ACCOUNT-PERSISTENT · UNCLAIMED ROOM DROPS MAY BE LEFT BEHIND</span><button id="leave-loot-button" class="small-action" type="button">LEAVE REMAINING DROPS</button></footer>
         </div>
       </section>
 
@@ -183,6 +184,13 @@
 
       <section id="victory-overlay" class="screen-overlay modal-layer hidden" aria-label="Biome victory">
         <div class="lore-panel ending-panel"><span class="eyebrow">BIOME I / CLEARED</span><div class="ending-sigil">✦</div><h2>The Veil Has Fallen</h2><p>The Hollow Warden is still. For a moment, the forest remembers how to breathe.</p><div id="victory-stats" class="ending-stats"></div><button id="victory-menu-button" class="primary-button" type="button">RETURN TO MAIN MENU</button></div>
+      </section>
+
+      <section id="story-modal" class="story-modal hidden" aria-hidden="true" aria-label="Story conversation" role="dialog" aria-modal="true">
+        <div class="story-frame">
+          <img id="story-portrait" class="story-portrait hidden" src="" alt="" />
+          <div class="story-dialogue"><div class="story-dialogue-heading"><div><span class="eyebrow">A NEW THREAD IN THE VEIL</span><h2 id="story-title">A Blade Between the Roots</h2></div><button id="story-skip" class="story-skip" type="button">SKIP</button></div><strong id="story-speaker" class="story-speaker">A Voice in the Veil</strong><p id="story-text" class="story-text" aria-live="polite"></p><div class="story-dialogue-footer"><small id="story-progress">1 / 3</small><button id="story-next" class="primary-button" type="button">CONTINUE</button></div></div>
+        </div>
       </section>
 
       <section id="settings-panel" class="settings-panel hidden" aria-hidden="true" aria-label="Game settings">

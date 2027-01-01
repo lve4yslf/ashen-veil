@@ -9,12 +9,15 @@ import { SaveManager } from './save/saveManager';
 import { getAvailableRooms, roomLabel } from './engine/rooms/roomGraph';
 import { DEFAULT_CHARACTER_ID, getCharacterDefinition, isCharacterId } from './data/characters';
 import { InventoryView, renderItemDetails, getItemRarityClass } from './ui/views/InventoryView';
+import { renderPartyDock } from './ui/views/PartyDockView';
+import { StoryModalView, type StoryModalElements } from './ui/views/StoryModalView';
 import { SanctumView, type VaultRarityFilter, type VaultSortMode } from './ui/views/SanctumView';
 import { updatePlayerHud } from './ui/views/HudView';
 import { GameAudio } from './audio/GameAudio';
 import { SerializedSaveQueue } from './save/SerializedSaveQueue';
 import { BIOME_DEFINITIONS, getBiomeDefinition } from './data/biomes';
-import { isBiomeUnlocked } from './meta/metaProgression';
+import { getMetaInventoryCapacity, isBiomeUnlocked } from './meta/metaProgression';
+import type { StoryEventDefinition } from './data/storyEvents';
 import { getSkillTargetingSpec, resolveSkillTargetPosition, type TargetPlacementSetting } from './engine/combat/skillTargeting';
 import type { CharacterAnimation } from './render/SpriteAnimator';
 import type { TargetPreviewState } from './render/CanvasRenderer';
@@ -100,6 +103,7 @@ export class GameApp {
   private readonly audio = new GameAudio();
   private readonly inventoryView = new InventoryView();
   private readonly sanctumView = new SanctumView();
+  private readonly storyModalView = new StoryModalView();
   private combatMode: CombatMode = loadCombatMode();
   private targetPlacement: TargetPlacementSetting = loadTargetPlacement();
   private castBehavior: CastBehavior = loadCastBehavior();
@@ -132,6 +136,8 @@ export class GameApp {
   private currentAimDirection = { x: 1, y: 0 };
   private selectedTargetId: string | null = null;
   private cooldownHudTimestamp = 0;
+  private partyDockTimestamp = 0;
+  private lastPartyDockMarkup = '';
   private lastMovementSaveTimestamp = 0;
   private lastDodging = false;
   private lastPlayerHitAt = -1000;
@@ -140,6 +146,7 @@ export class GameApp {
   private audioEnabled = loadAudioEnabled();
   private lastLevel = 1;
   private lastActionHudCharacterId: CharacterId | null = null;
+  private lastObservedCharacterId: CharacterId | null = null;
   private readonly saveManager = new SaveManager();
   private unsubscribe: (() => void) | null = null;
   private animationFrame = 0;
@@ -153,6 +160,9 @@ export class GameApp {
   private rewardOpen = false;
   private choiceOpen = false;
   private hubOpen = false;
+  private storyOpen = false;
+  private activeStoryEvent: StoryEventDefinition | null = null;
+  private storyLineIndex = 0;
   private mapDismissedForRoom: string | null = null;
   private choiceDismissedForRoom: string | null = null;
   private menuOpen = true;
@@ -171,6 +181,7 @@ export class GameApp {
   private lastToast = '';
   private lastRunMessage = '';
   private lastMetaMenuSignature = '';
+  private lastRosterSignature = '';
   private toastTimer = 0;
   private destroyed = false;
 
@@ -273,6 +284,8 @@ export class GameApp {
     getElement<HTMLButtonElement>('endless-rift-button').addEventListener('click', () => this.startEndlessRift());
     getElement<HTMLButtonElement>('hub-button').addEventListener('click', () => this.openHub());
     getElement<HTMLButtonElement>('hub-close').addEventListener('click', () => this.closeHub());
+    getElement<HTMLButtonElement>('story-next').addEventListener('click', () => this.advanceStoryEvent());
+    getElement<HTMLButtonElement>('story-skip').addEventListener('click', () => this.skipStoryEvent());
     document.querySelectorAll<HTMLButtonElement>('[data-character-select]').forEach((button) => {
       button.addEventListener('click', () => this.selectCharacter(button.dataset.characterSelect ?? ''));
     });
@@ -340,7 +353,7 @@ export class GameApp {
         this.lastLevel = this.store.getState().player.level;
         this.selectedCharacterId = isCharacterId(saved.player.characterId) ? saved.player.characterId : DEFAULT_CHARACTER_ID;
         this.persistSelectedCharacter();
-        this.canContinue = saved.run.status === 'active';
+        this.canContinue = saved.run.status === 'active' || saved.run.status === 'victory';
         this.updateCharacterSelection();
       } catch (error) {
         this.showToast(`Saved expedition could not be loaded: ${error instanceof Error ? error.message : 'Invalid save.'}`);
@@ -364,8 +377,10 @@ export class GameApp {
     this.syncPaused();
   }
 
-  private queueSave(state: Readonly<GameState>): void {
-    const snapshot = structuredClone(state as GameState);
+  private queueSave(_state: Readonly<GameState>): void {
+    this.store.syncActiveCharacterProgress();
+    const currentState = this.store.getState();
+    const snapshot = structuredClone(currentState as GameState);
     const metaSnapshot = structuredClone(this.store.getMeta());
     void this.saveQueue.enqueue(() => this.saveManager.save(snapshot, metaSnapshot)).catch((error: unknown) => {
       this.showToast(error instanceof Error ? error.message : 'Could not save expedition.');
@@ -405,7 +420,8 @@ export class GameApp {
     this.menuOpen = false;
     this.playing = true;
     this.resetActionState();
-    this.store.newRun(createRandomSeed(), this.selectedCharacterId, this.selectedBiomeIndex);
+    try { this.store.newRun(createRandomSeed(), this.selectedCharacterId, this.selectedBiomeIndex); }
+    catch (error) { this.playing = false; this.menuOpen = true; this.showToast(error instanceof Error ? error.message : 'Could not begin this expedition.'); return; }
     this.lastLevel = this.store.getState().player.level;
     this.canContinue = true;
     getElement<HTMLElement>('main-menu').classList.add('hidden');
@@ -417,7 +433,8 @@ export class GameApp {
     if (!this.persistenceReady || !this.store.getMeta().endgameUnlocked) return;
     if (this.canContinue && !window.confirm('Enter the Endless Rift? Your current local expedition will be replaced.')) return;
     this.closeAllPanels(); this.menuOpen = false; this.playing = true; this.resetActionState();
-    this.store.newRiftRun(createRandomSeed(), this.selectedCharacterId);
+    try { this.store.newRiftRun(createRandomSeed(), this.selectedCharacterId); }
+    catch (error) { this.playing = false; this.menuOpen = true; this.showToast(error instanceof Error ? error.message : 'Could not enter the Rift.'); return; }
     this.lastLevel = this.store.getState().player.level;
     this.canContinue = true;
     getElement<HTMLElement>('main-menu').classList.add('hidden');
@@ -438,7 +455,7 @@ export class GameApp {
 
   /** Victory is the only flow allowed to delete the active expedition save. */
   private finishRunToMenu(): void {
-    if (this.store.getState().run.status !== 'victory') return;
+    if (this.storyOpen || this.store.getState().run.status !== 'victory') return;
     this.closeAllPanels();
     getElement<HTMLElement>('victory-overlay').classList.add('hidden');
     this.playing = false;
@@ -456,6 +473,7 @@ export class GameApp {
 
   /** Returning to the title from Settings keeps the active run resumable. */
   private pauseToMenu(): void {
+    if (this.storyOpen) return;
     const state = this.store.getState();
     if (!this.playing || state.run.status !== 'active') return;
     this.closeAllPanels();
@@ -498,7 +516,7 @@ export class GameApp {
       if (imported.meta) this.store.restoreMeta(imported.meta);
       this.store.restore({ ...state, paused: true });
       this.lastLevel = state.player.level;
-      this.selectedCharacterId = isCharacterId(state.player.characterId) ? state.player.characterId : DEFAULT_CHARACTER_ID;
+      this.selectedCharacterId = this.store.getState().player.characterId ?? DEFAULT_CHARACTER_ID;
       this.selectedBiomeIndex = state.run.biomeIndex;
       this.persistSelectedCharacter();
       try { localStorage.setItem(BIOME_STORAGE_KEY, String(this.selectedBiomeIndex)); } catch { /* Imported choice remains active for this session. */ }
@@ -509,7 +527,7 @@ export class GameApp {
       this.playing = true;
       this.menuOpen = false;
       getElement<HTMLElement>('main-menu').classList.add('hidden');
-      this.canContinue = state.run.status === 'active';
+      this.canContinue = state.run.status === 'active' || state.run.status === 'victory';
       getElement<HTMLButtonElement>('continue-button').classList.toggle('hidden', !this.canContinue);
       getElement<HTMLButtonElement>('menu-export-button').classList.toggle('hidden', !this.canContinue);
       getElement<HTMLButtonElement>('continue-button').disabled = !this.canContinue;
@@ -532,7 +550,10 @@ export class GameApp {
   };
 
   private selectCharacter(value: string): void {
-    if (!isCharacterId(value)) return;
+    if (!isCharacterId(value) || !this.store.getMeta().unlockedCharacterIds.includes(value)) {
+      this.showToast('This character has not joined your party yet.');
+      return;
+    }
     this.selectedCharacterId = value;
     this.persistSelectedCharacter();
     this.updateCharacterSelection();
@@ -542,12 +563,40 @@ export class GameApp {
     try { localStorage.setItem(CHARACTER_STORAGE_KEY, this.selectedCharacterId); } catch { /* Current selection remains active for this session. */ }
   }
 
+  private getCharacterUnlockHint(characterId: CharacterId): string {
+    if (characterId === 'veilstrider') return 'CLEAR THE HOLLOW WARDEN';
+    if (characterId === 'thornweaver') return 'CLEAR THE IRON COLOSSUS';
+    if (characterId === 'hollow-heir') return 'CLEAR THE BELL BELOW';
+    return 'AVAILABLE';
+  }
+
   private updateCharacterSelection(): void {
+    const meta = this.store.getMeta();
+    if (!meta.unlockedCharacterIds.includes(this.selectedCharacterId)) {
+      this.selectedCharacterId = meta.activeLeaderId;
+      this.persistSelectedCharacter();
+    }
     const character = getCharacterDefinition(this.selectedCharacterId);
     document.querySelectorAll<HTMLButtonElement>('[data-character-select]').forEach((button) => {
-      const selected = button.dataset.characterSelect === this.selectedCharacterId;
+      const id = button.dataset.characterSelect;
+      if (!isCharacterId(id)) return;
+      const unlocked = meta.unlockedCharacterIds.includes(id);
+      const selected = id === this.selectedCharacterId;
+      button.disabled = !unlocked;
       button.classList.toggle('selected', selected);
+      button.classList.toggle('selection-locked', !unlocked);
       button.setAttribute('aria-pressed', String(selected));
+      button.setAttribute('aria-label', unlocked ? getCharacterDefinition(id).name : `${getCharacterDefinition(id).name}. Locked. ${this.getCharacterUnlockHint(id)}.`);
+      let lockNote = button.querySelector<HTMLElement>('[data-character-lock]');
+      if (!unlocked) {
+        if (!lockNote) {
+          lockNote = document.createElement('span');
+          lockNote.dataset.characterLock = 'true';
+          lockNote.className = 'character-lock-note';
+          button.append(lockNote);
+        }
+        lockNote.textContent = `LOCKED · ${this.getCharacterUnlockHint(id)}`;
+      } else lockNote?.remove();
     });
     const detail = document.getElementById('selected-character-detail');
     if (detail) {
@@ -556,12 +605,8 @@ export class GameApp {
     }
     const start = document.getElementById('new-run-button');
     if (start) start.innerHTML = `BEGIN AS ${escapeHtml(character.name.toUpperCase())}<small>ENTER ${escapeHtml(getBiomeDefinition(this.selectedBiomeIndex).name.toUpperCase())}</small>`;
-    document.querySelectorAll<HTMLButtonElement>('[data-character-select]').forEach((button) => {
-      button.disabled = false;
-      button.classList.remove('selection-locked');
-    });
     const selectionHint = document.getElementById('roster-hint');
-    if (selectionHint) selectionHint.textContent = this.canContinue ? 'CONTINUE USES YOUR SAVED VESSEL · NEW EXPEDITION USES THIS SELECTION' : 'SELECT A VESSEL FOR YOUR NEXT EXPEDITION';
+    if (selectionHint) selectionHint.textContent = `${meta.activePartyIds.length} / 4 PARTY MEMBERS · CHARACTERS JOIN THROUGH BIOME STORY EVENTS`;
   }
 
   private selectBiome(index: number): void {
@@ -653,14 +698,16 @@ export class GameApp {
   }
 
   private renderHub(): void {
-    this.sanctumView.render(this.store.getMeta(), this.vaultRarityFilter, this.vaultSortMode, {
+    const meta = this.store.getMeta();
+    getElement<HTMLElement>('hub-party-count').textContent = `${meta.activePartyIds.length} / 4 RECRUITED`;
+    this.sanctumView.render(meta, this.vaultRarityFilter, this.vaultSortMode, {
       shardCount: getElement<HTMLElement>('hub-shard-count'),
+      goldCount: getElement<HTMLElement>('hub-gold-count'),
       record: getElement<HTMLElement>('hub-record'),
       upgrades: getElement<HTMLElement>('hub-upgrades'),
-      stash: getElement<HTMLElement>('hub-stash-list'),
-      prepared: getElement<HTMLElement>('hub-prepared-list'),
-      stashCapacity: getElement<HTMLElement>('hub-stash-capacity'),
-      preparedCapacity: getElement<HTMLElement>('hub-prepared-capacity'),
+      sharedInventory: getElement<HTMLElement>('hub-shared-inventory'),
+      partyRoster: getElement<HTMLElement>('hub-party-roster'),
+      inventoryCapacity: getElement<HTMLElement>('hub-inventory-capacity'),
       rarityFilter: getElement<HTMLSelectElement>('hub-vault-filter'),
       sortMode: getElement<HTMLSelectElement>('hub-vault-sort'),
     }, {
@@ -670,8 +717,11 @@ export class GameApp {
         if (result.ok) this.audio.play('upgrade');
         this.renderHub();
       },
-      onPrepare: (uid) => { const result = this.store.prepareStashItem(uid); this.showToast(result.message); this.renderHub(); },
-      onReturn: (uid) => { const result = this.store.returnPreparedItem(uid); this.showToast(result.message); this.renderHub(); },
+      onDiscard: (uid) => {
+        this.store.discardInventoryItem(uid);
+        this.showToast('Relic discarded from the shared vault.');
+        this.renderHub();
+      },
     });
   }
 
@@ -741,6 +791,7 @@ export class GameApp {
     this.canvas.focus({ preventScroll: true });
   }
   private handleEscapeKey(): void {
+    if (this.storyOpen) { this.skipStoryEvent(); return; }
     if (this.pendingTargetingSkill) { this.pendingTargetingSkill = null; for (const candidate of ['q', 'e', 'r', 't']) getElement<HTMLElement>(`skill-${candidate}`).classList.remove('targeting-pending'); this.showToast('Skill targeting cancelled.'); return; }
     if (this.settingsOpen) { this.closeSettings(); return; }
     if (this.hubOpen) { this.closeHub(); return; }
@@ -753,7 +804,7 @@ export class GameApp {
 
   private syncPaused(): void {
     const state = this.store.getState();
-    const shouldPause = this.menuOpen || this.settingsOpen || this.mapOpen || this.inventoryOpen || this.rewardOpen || this.choiceOpen || this.hubOpen || state.run.status === 'victory';
+    const shouldPause = this.menuOpen || this.settingsOpen || this.mapOpen || this.inventoryOpen || this.rewardOpen || this.choiceOpen || this.hubOpen || this.storyOpen || state.run.status === 'victory';
     if (state.paused !== shouldPause) this.store.setPaused(shouldPause);
   }
 
@@ -803,6 +854,22 @@ export class GameApp {
     this.store.resetPlayerPosition();
   }
 
+  /** Clears only transient targeting/input state after a tag swap; shared skill cooldowns are not reset. */
+  private resetSwapInputState(): void {
+    this.actionController.resetForCharacterSwap();
+    this.attackHeld = false;
+    this.pendingSkills = [];
+    this.pendingDodge = false;
+    this.pendingTargetCycle = false;
+    this.pendingTargetPick = false;
+    this.pendingTargetingSkill = null;
+    for (const candidate of ['q', 'e', 'r', 't']) getElement<HTMLElement>(`skill-${candidate}`).classList.remove('targeting-pending');
+    this.selectedTargetId = null;
+    this.lastDodging = false;
+    this.lastSwing = null;
+    this.lastActionHudCharacterId = null;
+  }
+
   private resetActionState(): void {
     this.actionController.reset();
     this.attackHeld = false;
@@ -837,10 +904,15 @@ export class GameApp {
   }
 
   private updateInterface(state: Readonly<GameState>): void {
+    const currentCharacterId = state.player.characterId ?? DEFAULT_CHARACTER_ID;
+    if (this.lastObservedCharacterId !== null && this.lastObservedCharacterId !== currentCharacterId) this.resetSwapInputState();
+    this.lastObservedCharacterId = currentCharacterId;
     this.applyHudVisibility();
     const menuMeta = this.store.getMeta();
     const menuSignature = `${(menuMeta.unlockedBiomeIndices ?? [1]).join(',')}|${menuMeta.endgameUnlocked === true}|${menuMeta.bestRiftDepth ?? 0}`;
     if (menuSignature !== this.lastMetaMenuSignature) { this.lastMetaMenuSignature = menuSignature; this.updateBiomeSelection(); }
+    const rosterSignature = `${menuMeta.unlockedCharacterIds.join(',')}|${menuMeta.activePartyIds.join(',')}|${menuMeta.activeLeaderId}`;
+    if (rosterSignature !== this.lastRosterSignature) { this.lastRosterSignature = rosterSignature; this.updateCharacterSelection(); if (this.hubOpen) this.renderHub(); }
     getElement<HTMLElement>('world-tools').classList.toggle('hidden', !this.playing);
     this.settingsButton.classList.toggle('hidden', !this.playing);
     const healthRatio = Math.max(0, state.player.hp / state.player.maxHp);
@@ -868,6 +940,7 @@ export class GameApp {
     }
     this.lastLevel = state.player.level;
     this.updatePosition(state);
+    this.updatePartyDock();
     this.updateCombatInterface(state);
     this.updateActionHud(state, performance.now());
     this.updateInteractionPrompt(state);
@@ -899,8 +972,97 @@ export class GameApp {
     this.lastHudHealthRatio = Math.max(0, Math.min(1, ratio));
   }
 
+  private getStoryModalElements(): StoryModalElements {
+    return {
+      root: getElement<HTMLElement>('story-modal'),
+      title: getElement<HTMLElement>('story-title'),
+      portrait: getElement<HTMLImageElement>('story-portrait'),
+      speaker: getElement<HTMLElement>('story-speaker'),
+      text: getElement<HTMLElement>('story-text'),
+      progress: getElement<HTMLElement>('story-progress'),
+      next: getElement<HTMLButtonElement>('story-next'),
+    };
+  }
+
+  private openStoryEvent(event: StoryEventDefinition): void {
+    if (this.storyOpen || this.store.getMeta().seenStoryEventIds.includes(event.id)) return;
+    this.storyOpen = true;
+    this.activeStoryEvent = event;
+    this.storyLineIndex = 0;
+    this.storyModalView.render(event, this.storyLineIndex, this.getStoryModalElements());
+    this.syncPaused();
+  }
+
+  private advanceStoryEvent(): void {
+    const event = this.activeStoryEvent;
+    if (!event) return;
+    if (this.storyLineIndex < event.lines.length - 1) {
+      this.storyLineIndex += 1;
+      this.storyModalView.render(event, this.storyLineIndex, this.getStoryModalElements());
+      return;
+    }
+    this.finishStoryEvent();
+  }
+
+  private skipStoryEvent(): void {
+    if (!this.activeStoryEvent) return;
+    this.finishStoryEvent();
+  }
+
+  private finishStoryEvent(): void {
+    const event = this.activeStoryEvent;
+    if (!event) return;
+    const result = this.store.completeStoryEvent(event.id);
+    this.storyOpen = false;
+    this.activeStoryEvent = null;
+    this.storyLineIndex = 0;
+    this.storyModalView.hide(this.getStoryModalElements());
+    if (result.ok) {
+      this.updateCharacterSelection();
+      this.showToast(result.unlockedCharacterId
+        ? `${getCharacterDefinition(result.unlockedCharacterId).name} joined your party. Press ${this.store.getMeta().activePartyIds.indexOf(result.unlockedCharacterId) + 1} to tag in.`
+        : result.message);
+      this.audio.play('upgrade');
+    } else this.showToast(result.message);
+    this.syncPaused();
+    this.updateAutomaticPanels(this.store.getState());
+  }
+
+  private updatePartyDock(): void {
+    const dock = getElement<HTMLElement>('party-dock');
+    const meta = this.store.getMeta();
+    const characterId = this.store.getState().player.characterId ?? DEFAULT_CHARACTER_ID;
+    const markup = renderPartyDock(meta, characterId, 0);
+    if (markup !== this.lastPartyDockMarkup) {
+      dock.innerHTML = markup;
+      this.lastPartyDockMarkup = markup;
+      dock.querySelectorAll<HTMLButtonElement>('[data-party-slot]').forEach((button) => button.addEventListener('click', () => {
+        const slot = Number(button.dataset.partySlot);
+        const result = this.store.switchActiveCharacter(slot);
+        if (result.ok) { this.resetSwapInputState(); this.showToast(result.message); }
+        else this.showToast(result.message);
+      }));
+    }
+    dock.classList.toggle('hidden', !this.playing || meta.activePartyIds.length <= 1);
+    const cooldown = this.store.getPartySwapCooldown();
+    dock.querySelectorAll<HTMLButtonElement>('[data-party-slot]').forEach((button) => {
+      const isActive = button.dataset.partyActive === 'true';
+      const isDown = button.dataset.partyDown === 'true';
+      const locked = !isActive && !isDown && cooldown > 0;
+      button.disabled = isActive || isDown || locked;
+      button.classList.toggle('cooling', locked);
+      const label = button.querySelector<HTMLElement>('[data-party-state]');
+      if (label) label.textContent = isDown ? 'DOWN' : isActive ? 'ACTIVE' : locked ? `${(cooldown / 1000).toFixed(1)}s` : `${button.dataset.partyHp ?? '—'} HP`;
+      const cooldownRing = button.querySelector<HTMLElement>('.party-dock-cooldown');
+      if (cooldownRing) cooldownRing.style.setProperty('--cooldown-progress', `${Math.max(0, Math.min(1, cooldown / 1200)) * 100}%`);
+    });
+  }
+
   private updateAutomaticPanels(state: Readonly<GameState>): void {
     if (this.menuOpen || this.settingsOpen || this.mapOpen || this.inventoryOpen || this.choiceOpen || state.combat) return;
+    const pendingStory = this.store.getPendingStoryEvent();
+    if (pendingStory && !this.storyOpen) { this.openStoryEvent(pendingStory); return; }
+    if (this.storyOpen) return;
     if (this.rewardOpen) {
       if (state.run.pendingLoot.length === 0) {
         this.closeModal('reward-overlay');
@@ -957,7 +1119,8 @@ export class GameApp {
       getElement<HTMLButtonElement>('combat-continue').textContent = remaining > 0 ? 'FACE THE REMAINING FOE' : 'CONTINUE';
     } else if (combat.result === 'defeat') {
       getElement<HTMLElement>('combat-result-title').textContent = 'THE EXPEDITION ENDS';
-      getElement<HTMLElement>('combat-result-copy').textContent = `Unsecured findings will be lost. You keep ${this.store.getMeta().shards} Veil Shards and ${this.store.getMeta().stash.length} relics in the Vault. ${state.run.xp} XP earned this expedition is not retained.`;
+      const meta = this.store.getMeta();
+      getElement<HTMLElement>('combat-result-copy').textContent = `Your party withdraws to the checkpoint. All ${meta.sharedInventory.length} shared relics, equipped items, ${meta.gold} Gold and character progress remain safe.`;
       getElement<HTMLButtonElement>('combat-continue').classList.add('hidden');
       getElement<HTMLButtonElement>('combat-retry').classList.remove('hidden');
     }
@@ -1037,16 +1200,13 @@ export class GameApp {
       inventorySummary: getElement<HTMLElement>('inventory-summary'),
       packCount: getElement<HTMLElement>('pack-count'),
       characterOverview: getElement<HTMLElement>('character-overview'),
+      characterTabs: getElement<HTMLElement>('inventory-character-tabs'),
       statSummary: getElement<HTMLElement>('stat-summary'),
     }, {
-      onUnequip: (slot) => this.store.unequipItem(slot),
-      onEquip: (uid) => this.store.equipItem(uid),
-      onEquipRing: (uid, slot) => this.store.equipItem(uid, slot),
-      onSecure: (uid) => {
-        const result = this.store.secureInventoryItem(uid);
-        this.showToast(result.message);
-        this.renderInventory(this.store.getState());
-      },
+      onSelectCharacter: (characterId) => { this.inventoryView.selectCharacter(characterId); this.renderInventory(this.store.getState()); },
+      onUnequip: (slot, characterId) => this.store.unequipItem(slot, characterId),
+      onEquip: (uid, characterId) => this.store.equipItem(uid, characterId),
+      onEquipRing: (uid, slot, characterId) => this.store.equipItem(uid, characterId, slot),
       onDiscard: (uid) => this.store.discardInventoryItem(uid),
     });
   }
@@ -1056,10 +1216,10 @@ export class GameApp {
     const biome = getBiomeDefinition(state.run.biomeIndex);
     const riftSpoils = state.run.mode === 'rift' && room?.type === 'start' && state.run.pendingLoot.length > 0;
     getElement<HTMLElement>('reward-title').textContent = riftSpoils ? `Rift Depth ${Math.max(1, (state.run.riftDepth ?? 1) - 1)} · Sovereign Spoils` : room?.type === 'treasure' ? biome.treasureTitle : room?.type === 'boss' ? biome.bossRewardTitle : 'Relics Recovered';
-    getElement<HTMLElement>('reward-copy').textContent = state.run.inventory.length >= state.run.inventoryCapacity ? 'Your pack is full. Make room before claiming a relic.' : 'Choose what to carry onward.';
+    getElement<HTMLElement>('reward-copy').textContent = this.store.getMeta().sharedInventory.length >= getMetaInventoryCapacity(this.store.getMeta()) ? 'Your shared inventory is full. Expand its capacity or discard a relic before claiming more.' : 'Claim any relic to keep it permanently across all future expeditions.';
     const list = getElement<HTMLElement>('reward-list');
     list.innerHTML = state.run.pendingLoot.map((item) => {
-      const full = state.run.inventory.length >= state.run.inventoryCapacity;
+      const full = this.store.getMeta().sharedInventory.length >= getMetaInventoryCapacity(this.store.getMeta());
       return `<article class="item-card ${getItemRarityClass(item)}">${renderItemDetails(item, state.run.equipment)}<div class="item-actions"><button class="small-action" type="button" data-claim="${escapeHtml(item.uid)}" ${full ? 'disabled' : ''}>TAKE RELIC</button><button class="small-action" type="button" data-open-pack>OPEN PACK</button></div></article>`;
     }).join('');
     list.querySelectorAll<HTMLButtonElement>('[data-claim]').forEach((button) => button.addEventListener('click', () => this.store.claimLoot(button.dataset.claim ?? '')));
@@ -1081,11 +1241,11 @@ export class GameApp {
       const restRelicNote = `Purchase a guaranteed Rare relic · Item Level ${biome.minimumItemLevel}+.`;
       getElement<HTMLElement>('choice-eyebrow').textContent = `${biome.name.toUpperCase()} / SAFE PASSAGE`;
       getElement<HTMLElement>('choice-title').textContent = biome.restTitle;
-      getElement<HTMLElement>('choice-copy').textContent = `You have ${state.player.hp} of ${state.player.maxHp} vitality and ${state.run.gold} gold. Rest or trade with the wandering merchant.`;
-      const canAfford = state.run.gold >= 55;
-      const packFull = state.run.inventory.length >= state.run.inventoryCapacity;
+      getElement<HTMLElement>('choice-copy').textContent = `You have ${state.player.hp} of ${state.player.maxHp} vitality and ${this.store.getMeta().gold} account Gold. Rest or trade with the wandering merchant.`;
+      const canAfford = this.store.getMeta().gold >= 55;
+      const packFull = this.store.getMeta().sharedInventory.length >= getMetaInventoryCapacity(this.store.getMeta());
       const buyDisabled = !canAfford || packFull;
-      const buyNote = packFull ? 'Pack is full — make room first.' : !canAfford ? `Need ${55 - state.run.gold} more gold.` : restRelicNote;
+      const buyNote = packFull ? 'Pack is full — make room first.' : !canAfford ? `Need ${55 - this.store.getMeta().gold} more gold.` : restRelicNote;
       actions.innerHTML = `<button class="choice-button" data-rest="heal"><span><strong>${restName}</strong><small>Recover 38 vitality and clear active status effects. Free.</small></span><b>✚</b></button><button class="choice-button" data-buy-rest-relic ${buyDisabled ? 'disabled' : ''}><span><strong>BUY A RARE RELIC</strong><small>${escapeHtml(buyNote)}</small></span><b>55 G</b></button><button class="choice-button" data-rest="leave"><span><strong>LEAVE THE SANCTUARY</strong><small>Keep your current condition and continue onward.</small></span><b>→</b></button>`;
       actions.querySelectorAll<HTMLButtonElement>('[data-rest]').forEach((button) => button.addEventListener('click', () => { this.closeModal('room-choice-overlay'); this.store.resolveRest(button.dataset.rest === 'heal'); }));
       actions.querySelector<HTMLButtonElement>('[data-buy-rest-relic]')?.addEventListener('click', () => {
@@ -1135,6 +1295,10 @@ export class GameApp {
     this.hitStopRemaining = Math.max(0, this.hitStopRemaining - deltaSeconds);
     this.renderer.updateEffects(deltaSeconds);
     let state = this.store.getState();
+    if (timestamp - this.partyDockTimestamp >= 120) {
+      this.partyDockTimestamp = timestamp;
+      this.updatePartyDock();
+    }
 
     if (this.playing && !state.paused && state.run.status === 'active' && deltaSeconds > 0 && this.hitStopRemaining <= 0) {
       const pointerWorld = { x: this.pointerPosition.x + this.currentCamera.x, y: this.pointerPosition.y + this.currentCamera.y };
@@ -1308,9 +1472,16 @@ export class GameApp {
   private onCanvasContextMenu = (event: MouseEvent): void => { event.preventDefault(); };
 
   private onActionHotkeys = (event: KeyboardEvent): void => {
-    if (!this.playing || this.settingsOpen || this.mapOpen || this.inventoryOpen || this.rewardOpen || this.choiceOpen || event.repeat) return;
+    if (!this.playing || this.settingsOpen || this.mapOpen || this.inventoryOpen || this.rewardOpen || this.choiceOpen || this.storyOpen || event.repeat) return;
     const state = this.store.getState();
     const key = event.key.toLowerCase();
+    if (['1', '2', '3', '4'].includes(key)) {
+      const result = this.store.switchActiveCharacter(Number(key) - 1);
+      if (result.ok) { this.resetSwapInputState(); this.showToast(result.message); }
+      else if (this.store.getMeta().activePartyIds.length > 1) this.showToast(result.message);
+      event.preventDefault();
+      return;
+    }
     if (key === 'q' || key === 'e' || key === 'r' || key === 't') {
       if (state.combat && !state.combat.result) {
         if (key === 't' && state.player.characterId !== 'hollow-heir') return;

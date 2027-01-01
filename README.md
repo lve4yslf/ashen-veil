@@ -1,159 +1,102 @@
-# ASHEN VEIL — v0.10.0: Dark Fantasy UI Redesign
+# ASHEN VEIL — v0.11.0: Persistent Inventory & Story Party
 
-A 2D top-down dark-fantasy action roguelike built with TypeScript, Vite and Canvas 2D.
+A 2D top-down dark-fantasy action RPG built with TypeScript, Vite and Canvas 2D.
 
-This build completes the six-biome campaign and adds the Endless Rift endgame loop. It is based on the user-provided v0.7.0 source, carrying forward the Phase 5.5 hardening, Phase 6 world expansion and v0.7.0 Complete Basic Game Polish.
+## v0.11.0 highlights
 
-## v0.10.0 — UI Redesign
+- **Persistent shared inventory:** account-wide capacity starts at 60 slots and can be upgraded to 120. Claimed items remain after defeat, checkpoint recovery and new expeditions.
+- **Per-character equipment and progression:** every recruited character has their own equipment, level, XP, HP, statuses, Resonance and room-special state.
+- **Persistent currency and XP:** Gold, XP and character levels are retained after defeat. The active character receives 100% XP; active reserves receive 50%.
+- **Story recruits:** new profiles start with Ashen Vanguard. Veilstrider, Thornweaver and The Hollow Heir join after the first three biome Boss story events.
+- **Tag-team party:** use keys `1`–`4` or the Party Dock to switch to a living party member. Manual swaps have a 1.2-second cooldown; automatic tag-out occurs when the active character is downed.
+- **Checkpoint recovery:** defeat resets the current expedition route but preserves account items, equipment, Gold, XP and levels. The party returns revived and status-free.
+- **Save migration:** legacy MetaProgression v1 stash, prepared relics and active-run assets are merged into v2, with duplicate item UIDs removed and old Secure-rank costs refunded as Veil Shards.
 
-This build implements the independent parts of the second supplied specification first, while preserving the existing v0.9.5 gameplay/save model:
+**Before updating:** use Export Save to make a backup. The first load migrates the old v1 meta profile to v2. `MetaProgression` v2 is authoritative; legacy `RunState.inventory/equipment/gold/xp` fields remain compatibility mirrors for existing systems.
 
-- Full-screen Title Screen separated from the two-column Expedition Setup.
-- Dark-fantasy design tokens and reused stone, parchment, header-ribbon, health-frame and rarity-slot assets.
-- Anchored gameplay HUD with always-visible Vitality, optional Character details, optional FPS/Position, top-centre Boss health and bottom-centre skill dock.
-- Three-column Inventory: character overview, equipment and the existing run-scoped carried pack.
-- Tabbed Veil Sanctum and Settings, with keyboard-accessible tab switching.
-- Higher-contrast map states and improved icons for route nodes and top-right tools.
-- Delayed HP trail, clearer rarity presentation and reduced-motion support for selected UI animations.
+## Campaign and Endgame
 
-**Important scope boundary:** this is a UI release, not the Persistent Loot & Party release. Inventory is still run-scoped; Sanctum still uses its existing Stash and Prepared Relics. The four existing characters remain selectable. Story-based unlocks, party swapping and the permanent shared inventory are reserved for implementation of Specification 1 so the UI does not imply gameplay rules that do not exist yet.
+The six campaign biomes and Endless Rift from v0.9.0 remain available:
 
-### Run locally
+1. The Verdant Verge
+2. The Iron Highlands
+3. The Drowned Hollows
+4. The Ember Crucible
+5. The Shattered Firmament
+6. The Veil's Heart
 
-```powershell
-npm install
-npm run verify
-npm run dev
-```
+Defeating The Unwritten King unlocks the Endless Rift. Rift depth, enemy scaling, rewards and checkpoints continue to use seeded generation and persistent best-depth tracking.
 
-The project currently imports Cinzel, Inter and IBM Plex Mono through the existing Google Fonts CSS URL, with local system fallbacks. The font binaries are not bundled, so the fallback fonts are used without an internet connection.
+## Persistent inventory rules
 
+- Claimed loot is immediately moved into the account-wide shared inventory. If the inventory is full, the item stays in the room's pending loot until there is room.
+- Every item UID is unique across the shared inventory and all character equipment.
+- Each character owns their equipment. Replacing an equipped item returns the previous item to the shared inventory; unequipping is blocked if the shared inventory has no free slot.
+- Items explicitly discarded by the player are removed permanently.
+- Gold, character XP and levels persist after defeat. Unclaimed pending room loot is not guaranteed to persist if the room/run is reset.
+- `Fortune's Gaze` replaces the old Secure-slot upgrade and increases magic find by 3% per rank. `Wayfarer's Harness` adds 15 shared inventory slots per rank (60 / 75 / 90 / 105 / 120).
+- The old Prepared Relics and Secure actions are no longer part of the active gameplay loop.
 
-## Phase 7 highlights
+## Story unlocks and party controls
 
-- Playable **The Ember Crucible**, **The Shattered Firmament**, and **The Veil’s Heart**.
-- Each final frontier has a unique biome map theme, terrain vocabulary, hazard/movement behavior, three normal enemies, one Elite and one Boss.
-- Boss-gated progression now runs sequentially through all six biomes. Defeating The Unwritten King opens the Endless Rift.
-- New biome terrain textures are stored locally in `public/assets/biomes/`; the Canvas renderer retains procedural fallbacks.
-- Added 18 biome-specific item bases, Tier 4/Tier 5 affixes, and three final-frontier curses.
-- New starter weapons, item-level floors, rarity distributions and Shard/Gold/XP reward curves are configured by biome.
-- Room labels, Rest-room copy, event flavor text, treasure titles and boss reward titles are now data-driven for all six biomes.
-- Added the Endless Rift: each final Boss clear advances the depth, generates a new deterministic route, increases enemy health/attack/armor, scales rewards and records the best depth reached.
-- Rift checkpoints are refreshed at each depth. Defeat returns the player to that depth’s checkpoint and drops unsecured run items as usual.
-- Existing characters, Beginner/Advanced controls, real-time combat, Sanctum, Vault, Secure/Prepare, save migration, merchant, XP and all previous VFX/SFX remain supported.
+| Boss defeated | Story event | Recruited character |
+|---|---|---|
+| The Hollow Warden (Biome I) | `meet-veilstrider-b1` | Veilstrider |
+| The Iron Colossus (Biome II) | `rescue-thornweaver-b2` | Thornweaver |
+| The Bell Below (Biome III) | `awaken-hollow-heir-b3` | The Hollow Heir |
 
-## Campaign progression
+After the dialogue is completed, the character joins the active party if a slot is available. There are no AI-controlled simultaneous companions in this release; party play uses tag/swap.
 
-1. **The Verdant Verge** — available on a fresh profile.
-2. **The Iron Highlands** — unlocked by defeating The Hollow Warden.
-3. **The Drowned Hollows** — unlocked by defeating The Iron Colossus.
-4. **The Ember Crucible** — unlocked by defeating The Bell Below.
-5. **The Shattered Firmament** — unlocked by defeating The Pyreheart Monarch.
-6. **The Veil’s Heart** — unlocked by defeating The Astral Regent.
+- `1`–`4`: switch to the corresponding active-party slot.
+- Manual swap requires an active, unpaused expedition, a living target, no story dialogue and no active swap cooldown.
+- The incoming character appears at the outgoing character's position. Skill cooldowns are not reset by switching.
+- When the active character reaches 0 HP, the next living party member tags in and receives a short safety window. Defeat occurs only when all active party members are down.
+- Rest rooms fully heal living members and revive fallen members at 50% HP; statuses are cleared.
 
-Defeating **The Unwritten King** after clearing The Veil’s Heart unlocks **The Endless Rift** from the title screen.
-
-## Endless Rift
-
-- Rift runs begin at depth 1 in The Veil’s Heart and use the selected character.
-- Defeating the floor Boss advances the run to a newly seeded route at the next depth.
-- Enemies gain +16% maximum health and +7.5% attack per depth after depth 1, with a gradual armor increase.
-- Rift item level rises by one every two depths, up to item level 12; Tier 6 and Tier 7 affixes enter the drop pool at item levels 8 and 10.
-- XP increases by 5% per depth, capped at 3×. Veil Shards and Gold rewards increase by 6% per depth, capped at 2.5×.
-- Boss clears restore 30% maximum health, clear status effects and establish a new depth checkpoint.
-- The best depth reached is stored in the persistent meta profile. The Rift can continue indefinitely; no fourth campaign biome is implied.
-
-## Persistent progression
-
-- **Veil Shards:** awarded once when each room is cleared; persist after defeat.
-- **Permanent rites:** Rootbound Vitality, Tempered Force, Ancient Ward, Veilbound Cache and Wayfarer's Harness.
-- **Relic Vault:** holds up to 36 secured items across expeditions.
-- **Prepared Relics:** prepare up to three Vault items for the next run.
-- **Secure:** protect limited backpack items after an encounter is over.
-- **Gold:** temporary run currency, spent at the Rest-room merchant.
-- **XP:** current-run levels reset on defeat; permanent Sanctum upgrades remain.
-
-## Run locally
+## Run locally (Windows PowerShell)
 
 Requirements: Node.js 20.19 or newer and npm.
 
 ```powershell
 npm install
+npm run verify
 npm run dev
 ```
 
-## Verify and build
+Open the local URL printed by Vite. To make a production build:
 
 ```powershell
-npm run typecheck
-npm test
 npm run build
 ```
 
-Or run all three with:
+## Update an existing project
 
-```powershell
-npm run verify
-```
-
-## Validation status for this delivered snapshot
-
-- Strict TypeScript check for application source: passed with the globally installed TypeScript compiler, excluding test files and the Vite entry that requires Vite's `import.meta` transform.
-- Strict TypeScript check for project test sources: passed with a temporary Vitest declaration shim; this checks test types, not test execution.
-- Targeted Node runtime integration harness: **1,706 assertions passed**, including 150 deterministic map samples across the final biomes, spawn-area walkability, path connectivity, final-frontier item generation/validation, sequential boss unlocks, final-boss endgame unlock, Endless Rift depth transition, scaled enemy stats and checkpoint retry.
-- Static HTML ID integrity: 102 unique IDs; no missing fixed DOM references.
-- Biome menu: all six biome selection buttons and the locked-until-unlocked state are present; Endless Rift control is present and hidden until unlocked.
-- Static local asset references: verified; one dynamic skill-icon template resolves to the existing skill icon catalog.
-- `npm ci` timed out in this environment, so official Vitest, Vite production build and browser gameplay checks could not be run. Run `npm install` then `npm run verify` locally before pushing to GitHub.
-
-## Controls
-
-- WASD / arrow keys — move
-- Left mouse — basic attack
-- Q / E / R — character skills
-- T — Hollow Heir's special skill
-- Space — dodge
-- Tab — cycle target
-- I — inventory
-- M — map
-- Esc — Settings
+1. Export a save backup from the game.
+2. Extract this ZIP and copy the contents of `ashen-veil-v0.11.0` into the existing project, overwriting source files.
+3. Keep the existing `.git` folder and any personal `.env` files. Do not copy `node_modules` or `dist` from a previous build.
+4. Run `npm install`, then `npm run verify`, then `npm run dev`.
+5. After confirming the game works, commit the update with Git.
 
 ## Project structure
 
 ```text
-public/assets/       Character portraits, biome textures, VFX and skill icons
+public/assets/       Character portraits, sprite atlases, biome textures, UI and VFX
 src/audio/           Procedural Web Audio SFX
 src/core/            Shared types and seeded RNG
-src/data/            Character, enemy, item, status and biome definitions
-src/engine/          Movement, action combat, effects, items, maps and room generation
-src/meta/            Persistent Sanctum profile and endgame unlocks
+src/data/            Character, enemy, item, status, biome and story-event definitions
+src/engine/          Movement, real-time combat, targeting, effects, items and maps
+src/meta/            Persistent account profile, shared inventory and character progression
 src/progression/     Run XP and level progression
-src/render/          Canvas renderer and camera
-src/save/            IndexedDB/localStorage save and serialized save queue
-src/store/           Game state, campaign and Endless Rift actions
-src/ui/views/        Inventory, Sanctum and HUD view modules
-docs/                Design notes, changelog, asset notes and roadmap
+src/render/          Canvas renderer, camera and sprite animation
+src/save/            IndexedDB/localStorage save and v1→v2 migration
+src/store/           Game state, campaign, party and Endless Rift actions
+src/ui/views/        Inventory, Sanctum, HUD, Party Dock and Story Modal views
+docs/                Design decisions, changelog, roadmap and migration notes
 ```
 
+## Verification status for this delivered snapshot
 
-## Phase 8 Preview — Visual & Combat UX
-
-- Added four authored 4×4 transparent sprite atlases for Ashen Vanguard, Veilstrider, Thornweaver and Hollow Heir, driven by a reusable `SpriteAnimator` with idle, walk, attack, skill, dodge and hurt timing.
-- Hollow Heir uses a hand-authored vector atlas for its pale mask, spectral cloak and violet core.
-- Skills now support per-character target placement defaults plus global Smart, Cursor, Directional and Lock modes. Ground and entity casts are range-clamped in the combat controller.
-- Added Quick Cast and Confirm Cast. Confirm Cast shows a world-space range/impact preview; left-click confirms and Escape cancels.
-- Added character-specific skill impact motifs and VFX palettes, with placed impact effects rendered at the selected ground/entity target.
-- Re-anchored HUD: Vitality is always visible at upper-left, optional character details sit below it, FPS and position use a fixed upper-right anchor, Boss health is top-center, and the skill dock remains bottom-center.
-- Reworked map node contrast for Current, Available, Cleared and Locked states with matching symbols.
-
-### Phase 8 controls
-
-- Quick Cast: press Q/E/R/T to cast immediately using the current cursor/skill placement mode.
-- Confirm Cast: press Q/E/R/T, move the cursor to preview the target, left-click to confirm, or Escape to cancel.
-- Target placement modes: Per-skill default, Cursor placement, Directional aim and Lock selected target.
-- Health HUD cannot be disabled; Character details, FPS and Position remain optional.
-- Character sprites use three hand-painted raster atlases and one custom vector atlas; each has state timing and a Canvas fallback if the image fails to load.
-
-### Art note
-
-The four included atlases are original artwork prepared for this project (three generated/raster sheets and one hand-authored vector sheet), not copied from an unverified free asset pack. See [Phase 8 Visual & Combat UX](docs/PHASE_8_VISUAL_COMBAT_UX.md) and [Phase 8 Asset Notes](docs/ASSET_CREDITS_PHASE_8.md).
+- TypeScript strict check for application and test source: passed using the globally installed TypeScript compiler and a temporary declaration shim for Vitest types (the Vitest package itself is incomplete in this environment).
+- Runtime integration harness: **17 checks passed**, covering default profile, legacy migration, Secure Shard refunds, starter gear, Rift flags, shared inventory, defeat retention, story unlock, party swaps/cooldown, per-character equipment, upgraded HP restoration, XP split, Boss progression, Rest recovery and all-party defeat.
+- Static HTML/DOM and local asset-reference checks: passed; ZIP integrity check: passed.
+- **Not run:** official Vitest CLI, Vite production build and browser gameplay regression. npm dependency installation timed out in the build environment and left incomplete `node_modules`. Run `npm install` and `npm run verify` on your development machine before pushing to GitHub.
