@@ -1,4 +1,4 @@
-# ASHEN VEIL — v0.9.0: The Last Frontiers
+# ASHEN VEIL — v0.9.5: Visual & Combat UX
 
 A 2D top-down dark-fantasy action roguelike built with TypeScript, Vite and Canvas 2D.
 
@@ -109,3 +109,26 @@ src/store/           Game state, campaign and Endless Rift actions
 src/ui/views/        Inventory, Sanctum and HUD view modules
 docs/                Design notes, changelog, asset notes and roadmap
 ```
+
+
+## Phase 8 Preview — Visual & Combat UX
+
+- Added four authored 4×4 transparent sprite atlases for Ashen Vanguard, Veilstrider, Thornweaver and Hollow Heir, driven by a reusable `SpriteAnimator` with idle, walk, attack, skill, dodge and hurt timing.
+- Hollow Heir uses a hand-authored vector atlas for its pale mask, spectral cloak and violet core.
+- Skills now support per-character target placement defaults plus global Smart, Cursor, Directional and Lock modes. Ground and entity casts are range-clamped in the combat controller.
+- Added Quick Cast and Confirm Cast. Confirm Cast shows a world-space range/impact preview; left-click confirms and Escape cancels.
+- Added character-specific skill impact motifs and VFX palettes, with placed impact effects rendered at the selected ground/entity target.
+- Re-anchored HUD: Vitality is always visible at upper-left, optional character details sit below it, FPS and position use a fixed upper-right anchor, Boss health is top-center, and the skill dock remains bottom-center.
+- Reworked map node contrast for Current, Available, Cleared and Locked states with matching symbols.
+
+### Phase 8 controls
+
+- Quick Cast: press Q/E/R/T to cast immediately using the current cursor/skill placement mode.
+- Confirm Cast: press Q/E/R/T, move the cursor to preview the target, left-click to confirm, or Escape to cancel.
+- Target placement modes: Per-skill default, Cursor placement, Directional aim and Lock selected target.
+- Health HUD cannot be disabled; Character details, FPS and Position remain optional.
+- Character sprites use three hand-painted raster atlases and one custom vector atlas; each has state timing and a Canvas fallback if the image fails to load.
+
+### Art note
+
+The four included atlases are original artwork prepared for this project (three generated/raster sheets and one hand-authored vector sheet), not copied from an unverified free asset pack. See [Phase 8 Visual & Combat UX](docs/PHASE_8_VISUAL_COMBAT_UX.md) and [Phase 8 Asset Notes](docs/ASSET_CREDITS_PHASE_8.md).

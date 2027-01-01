@@ -1,7 +1,9 @@
 import type { CameraState, CharacterId, Enemy, GameState, Vector2, ViewportSize, WorldMap } from '../core/types';
 import { getTile } from '../engine/map';
+import { CHARACTER_SPRITE_ATLASES, getSpriteFrame, type CharacterAnimation } from './SpriteAnimator';
 
-export interface ActionRenderState { readonly aimDirection?: Vector2; readonly targetId?: string | null; readonly dodging?: boolean; readonly guarding?: boolean; readonly activeCombat?: boolean; readonly swing?: 'basic' | 'q' | 'e' | 'r' | 't' | null; readonly swingDirection?: Vector2; readonly swingProgress?: number; readonly characterId?: CharacterId }
+export interface TargetPreviewState { readonly mode: 'directional' | 'ground' | 'entity' | 'self'; readonly origin: Vector2; readonly position: Vector2; readonly direction: Vector2; readonly range: number; readonly radius: number; readonly valid: boolean }
+export interface ActionRenderState { readonly aimDirection?: Vector2; readonly targetId?: string | null; readonly dodging?: boolean; readonly guarding?: boolean; readonly activeCombat?: boolean; readonly swing?: 'basic' | 'q' | 'e' | 'r' | 't' | null; readonly swingDirection?: Vector2; readonly swingProgress?: number; readonly characterId?: CharacterId; readonly animation?: CharacterAnimation; readonly animationTime?: number; readonly swingTargetPosition?: Vector2 | null; readonly targetPreview?: TargetPreviewState | null }
 
 const COLORS = {
   wall: '#202d23',
@@ -25,6 +27,7 @@ export class CanvasRenderer {
   private readonly hitFlashes = new Map<string, number>();
   private readonly effectImages = new Map<FxSpriteKey, HTMLImageElement>();
   private readonly tileImages = new Map<string, HTMLImageElement>();
+  private readonly characterAtlases = new Map<CharacterId, HTMLImageElement>();
   private readonly spriteEffects: { key: FxSpriteKey; x: number; y: number; angle: number; life: number; maxLife: number; scale: number }[] = [];
   private shakeRemaining = 0;
   private shakeDuration = 0;
@@ -63,6 +66,9 @@ export class CanvasRenderer {
       null: '/assets/biomes/veils-heart/null.webp', prism: '/assets/biomes/veils-heart/prism.webp',
     };
     for (const [key, path] of Object.entries(tileAssets)) { const image = new Image(); image.src = path; this.tileImages.set(key, image); }
+    for (const [characterId, definition] of Object.entries(CHARACTER_SPRITE_ATLASES) as [CharacterId, NonNullable<typeof CHARACTER_SPRITE_ATLASES[CharacterId]>][]) {
+      const image = new Image(); image.decoding = 'async'; image.src = definition.src; this.characterAtlases.set(characterId, image);
+    }
     this.resize();
     window.addEventListener('resize', this.resize);
   }
@@ -94,7 +100,9 @@ export class CanvasRenderer {
     for (const enemy of state.enemies) {
       if (enemy.hp > 0) this.drawEnemy(ctx, enemy, action.targetId === enemy.id || state.combat?.enemyId === enemy.id, Boolean(action.activeCombat));
     }
+    if (action.targetPreview) this.drawTargetPreview(ctx, action.targetPreview);
     this.drawPlayer(ctx, state.player.position.x, state.player.position.y, action);
+    if (action.swingTargetPosition && (action.swingProgress ?? 0) > 0) this.drawPlacedSkillImpact(ctx, action.swingTargetPosition, action);
     if (action.activeCombat && action.aimDirection) this.drawAimGuide(ctx, state.player.position, action.aimDirection);
     this.drawFeedback(ctx);
     ctx.restore();
@@ -107,6 +115,7 @@ export class CanvasRenderer {
     this.particles.length = 0;
     this.spriteEffects.length = 0;
     this.hitFlashes.clear();
+    this.characterAtlases.clear();
   }
 
   updateEffects(deltaSeconds: number): void {
@@ -367,6 +376,8 @@ export class CanvasRenderer {
 
   private drawPlayer(ctx: CanvasRenderingContext2D, x: number, y: number, action: ActionRenderState): void {
     const characterId = action.characterId ?? 'ashen-vanguard';
+    const animation = action.animation ?? 'idle';
+    const animationTime = action.animationTime ?? 0;
     ctx.save();
     ctx.translate(Math.round(x), Math.round(y));
     ctx.fillStyle = COLORS.playerShadow;
@@ -381,6 +392,30 @@ export class CanvasRenderer {
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(0, 0, 23, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
+
+    const atlasDefinition = CHARACTER_SPRITE_ATLASES[characterId];
+    const atlasImage = this.characterAtlases.get(characterId);
+    if (atlasDefinition && atlasImage?.complete && atlasImage.naturalWidth > 0) {
+      const frame = getSpriteFrame(atlasDefinition, animation, animationTime, action.aimDirection ?? { x: 0, y: 1 });
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.translate(0, animation === 'walk' ? Math.sin(animationTime * 13) * 1.5 : animation === 'idle' ? Math.sin(animationTime * 2.4) * .6 : 0);
+      if (frame.flipX) ctx.scale(-1, 1);
+      ctx.drawImage(atlasImage, frame.sx, frame.sy, frame.sw, frame.sh, -atlasDefinition.width / 2, -atlasDefinition.height + 13, atlasDefinition.width, atlasDefinition.height);
+      ctx.restore();
+      this.drawActionEffect(ctx, action);
+      if (action.swing === 't' && (action.swingProgress ?? 0) > .8) {
+        ctx.strokeStyle = 'rgba(194,164,240,.48)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Procedural animated fallback remains available for characters without a dedicated atlas.
+    const bob = animation === 'walk' ? Math.sin(animationTime * 12) * 2.2 : animation === 'idle' ? Math.sin(animationTime * 2.4) * 0.8 : 0;
+    ctx.translate(0, bob);
+    if (animation === 'attack' || animation === 'skill') ctx.rotate(Math.sin((action.swingProgress ?? 0.5) * Math.PI) * 0.08);
 
     if (characterId === 'ashen-vanguard') {
       // Heavy plated shoulders, a long ash cloak and the unmistakable shield silhouette.
@@ -436,32 +471,62 @@ export class CanvasRenderer {
   private drawActionEffect(ctx: CanvasRenderingContext2D, action: ActionRenderState): void {
     if (!action.swing || !action.swingDirection || (action.swingProgress ?? 0) <= 0) return;
     const progress = Math.max(0, Math.min(1, action.swingProgress ?? 0));
+    const character = action.characterId ?? 'ashen-vanguard';
     const angle = Math.atan2(action.swingDirection.y, action.swingDirection.x);
+    const palette: Record<CharacterId, string> = {
+      'ashen-vanguard': '#dfbd77', veilstrider: '#aa8adf', thornweaver: '#a4c978', 'hollow-heir': '#b79be8',
+    };
+    const accent = palette[character];
     ctx.save();
     ctx.rotate(angle);
-    ctx.globalAlpha = progress;
+    ctx.globalAlpha = Math.sin(progress * Math.PI) * .95;
     if (action.swing === 't') {
-      ctx.strokeStyle = '#c3a2ed'; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.arc(0, 0, 92 * (1 - progress * .18), 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = '#c3a2ed'; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(0, 0, 92 + (1 - progress) * 20, 0, Math.PI * 2); ctx.stroke();
       ctx.strokeStyle = 'rgba(190,160,235,.62)'; ctx.lineWidth = 2;
-      for (let index = 0; index < 8; index += 1) { const angle = index * Math.PI / 4; ctx.beginPath(); ctx.moveTo(Math.cos(angle) * 18, Math.sin(angle) * 18); ctx.lineTo(Math.cos(angle) * 80, Math.sin(angle) * 80); ctx.stroke(); }
+      for (let index = 0; index < 10; index += 1) { const ray = index * Math.PI / 5; ctx.beginPath(); ctx.moveTo(Math.cos(ray) * 18, Math.sin(ray) * 18); ctx.lineTo(Math.cos(ray) * 100, Math.sin(ray) * 100); ctx.stroke(); }
     } else if (action.swing === 'e') {
-      ctx.strokeStyle = action.characterId === 'hollow-heir' ? '#b69bdd' : '#b9c98a'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(0, 0, 23, -1.25, 1.25); ctx.stroke();
-      ctx.fillStyle = 'rgba(151,176,111,.14)';
-      ctx.beginPath(); ctx.arc(0, 0, 22, -1.25, 1.25); ctx.closePath(); ctx.fill();
+      if (character === 'ashen-vanguard') {
+        ctx.strokeStyle = accent; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(0, 0, 26, -1.2, 1.2); ctx.stroke();
+        ctx.strokeStyle = 'rgba(230,211,163,.55)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, 32, -1.1, 1.1); ctx.stroke();
+      } else if (character === 'veilstrider') {
+        ctx.strokeStyle = accent; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(0, 0, 48, -1.15, -.12); ctx.stroke();
+        ctx.beginPath(); ctx.arc(0, 0, 48, .12, 1.15); ctx.stroke();
+      } else if (character === 'thornweaver') {
+        ctx.strokeStyle = accent; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, 82, 0, Math.PI * 2); ctx.stroke();
+        for (let index = 0; index < 8; index += 1) { const ray = index * Math.PI / 4; ctx.beginPath(); ctx.moveTo(Math.cos(ray) * 50, Math.sin(ray) * 50); ctx.lineTo(Math.cos(ray) * 82, Math.sin(ray) * 82); ctx.stroke(); }
+      } else {
+        ctx.strokeStyle = accent; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, 45, -.9, 2.4); ctx.stroke();
+        ctx.strokeStyle = 'rgba(188,157,235,.5)'; ctx.beginPath(); ctx.arc(0, 0, 58, 0, Math.PI * 1.6); ctx.stroke();
+      }
+    } else if (action.swing === 'r') {
+      const reach = character === 'thornweaver' ? 98 : character === 'hollow-heir' ? 106 : 88;
+      if (character === 'thornweaver') {
+        ctx.strokeStyle = accent; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(0, 0, reach * (0.8 + progress * .2), 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = 'rgba(145,188,90,.13)'; ctx.beginPath(); ctx.arc(0, 0, reach, 0, Math.PI * 2); ctx.fill();
+      } else if (character === 'hollow-heir') {
+        ctx.strokeStyle = accent; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(0, 0, reach, -2.35, 2.35); ctx.stroke();
+        ctx.strokeStyle = 'rgba(188,157,235,.45)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, reach * .72, 0, Math.PI * 2); ctx.stroke();
+      } else {
+        ctx.fillStyle = character === 'veilstrider' ? 'rgba(160,126,221,.13)' : 'rgba(204,110,62,.17)';
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, reach, -.98, .98); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = accent; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(0, 0, reach, -.98, .98); ctx.stroke();
+        if (character === 'veilstrider') { ctx.beginPath(); ctx.arc(0, 0, reach * .72, -.8, .8); ctx.stroke(); }
+      }
     } else {
-      const reach = action.swing === 'r' ? 88 : action.swing === 'q' ? 58 : 43;
-      const half = action.swing === 'r' ? .98 : action.swing === 'q' ? .72 : .52;
-      ctx.fillStyle = action.characterId === 'hollow-heir' ? 'rgba(165,133,210,.18)' : action.characterId === 'thornweaver' ? 'rgba(143,180,103,.18)' : action.swing === 'r' ? 'rgba(204,110,62,.17)' : 'rgba(229,215,164,.13)';
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, reach, -half, half); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = action.characterId === 'hollow-heir' ? '#b69bdd' : action.characterId === 'thornweaver' ? '#a3c77c' : action.swing === 'r' ? '#d08055' : '#e3d29a';
-      ctx.lineWidth = action.swing === 'r' ? 4 : 3;
-      ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.arc(0, 0, reach, -half, half); ctx.stroke();
-      if (action.swing === 'q') {
-        ctx.strokeStyle = 'rgba(219,207,166,.72)'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(10, -15); ctx.quadraticCurveTo(reach + 8, 0, 10, 15); ctx.stroke();
+      const reach = action.swing === 'q' ? (character === 'veilstrider' ? 84 : 58) : 43;
+      ctx.strokeStyle = accent; ctx.lineWidth = action.swing === 'q' ? 4 : 3; ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (character === 'thornweaver' && action.swing === 'q') {
+        ctx.moveTo(8, 0); ctx.lineTo(reach + 95, 0); ctx.stroke();
+        for (let index = 0; index < 5; index += 1) { const px = 24 + index * 22; ctx.beginPath(); ctx.moveTo(px, -6); ctx.lineTo(px + 9, -12); ctx.moveTo(px, 6); ctx.lineTo(px + 9, 12); ctx.stroke(); }
+      } else if (character === 'hollow-heir' && action.swing === 'q') {
+        ctx.moveTo(8, 0); ctx.lineTo(reach + 105, 0); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(reach * .5, -11); ctx.lineTo(reach + 35, 0); ctx.lineTo(reach * .5, 11); ctx.stroke();
+      } else {
+        ctx.arc(0, 0, reach, -.7, .7); ctx.stroke();
+        if (character === 'veilstrider') { ctx.beginPath(); ctx.arc(0, 0, reach * .75, -.85, .35); ctx.stroke(); }
       }
     }
     ctx.restore();
@@ -561,6 +626,56 @@ export class CanvasRenderer {
       ctx.beginPath(); ctx.ellipse(0, 0, radius + 1, radius + (boss ? 8 : 4), 0, 0, Math.PI * 2); ctx.fill();
       ctx.globalAlpha = 1;
     }
+    ctx.restore();
+  }
+
+  private drawPlacedSkillImpact(ctx: CanvasRenderingContext2D, position: Vector2, action: ActionRenderState): void {
+    const character = action.characterId ?? 'ashen-vanguard';
+    const palette: Record<CharacterId, string> = { 'ashen-vanguard': '#dfbd77', veilstrider: '#aa8adf', thornweaver: '#a4c978', 'hollow-heir': '#b79be8' };
+    const progress = Math.max(0, Math.min(1, action.swingProgress ?? 0));
+    const radius = (action.swing === 't' ? 116 : action.swing === 'r' ? 90 : 68) * (0.72 + (1 - progress) * .28);
+    ctx.save();
+    ctx.globalAlpha = Math.sin(progress * Math.PI) * .82;
+    ctx.strokeStyle = palette[character]; ctx.lineWidth = action.swing === 't' ? 4 : 2.5;
+    ctx.fillStyle = character === 'thornweaver' ? 'rgba(126,169,82,.12)' : character === 'hollow-heir' ? 'rgba(155,119,202,.13)' : 'rgba(204,173,103,.1)';
+    ctx.beginPath(); ctx.arc(position.x, position.y, radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.globalAlpha *= .65; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(position.x, position.y, radius * .62, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawTargetPreview(ctx: CanvasRenderingContext2D, preview: TargetPreviewState): void {
+    ctx.save();
+    const color = preview.valid ? 'rgba(164,205,127,.88)' : 'rgba(220,101,78,.9)';
+    const fill = preview.valid ? 'rgba(120,176,91,.14)' : 'rgba(190,70,57,.16)';
+    ctx.setLineDash([7, 5]);
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = fill;
+    if (preview.mode === 'ground') {
+      ctx.globalAlpha = .35;
+      ctx.beginPath(); ctx.arc(preview.origin.x, preview.origin.y, preview.range, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.arc(preview.position.x, preview.position.y, preview.radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = .55;
+      ctx.beginPath(); ctx.arc(preview.position.x, preview.position.y, Math.max(5, preview.radius * .56), 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.moveTo(preview.position.x - 8, preview.position.y); ctx.lineTo(preview.position.x + 8, preview.position.y); ctx.moveTo(preview.position.x, preview.position.y - 8); ctx.lineTo(preview.position.x, preview.position.y + 8); ctx.stroke();
+    } else if (preview.mode === 'directional') {
+      const end = { x: preview.origin.x + preview.direction.x * preview.range, y: preview.origin.y + preview.direction.y * preview.range };
+      ctx.lineWidth = Math.max(8, preview.radius * 2);
+      ctx.globalAlpha = .18;
+      ctx.beginPath(); ctx.moveTo(preview.origin.x, preview.origin.y); ctx.lineTo(end.x, end.y); ctx.stroke();
+      ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(end.x, end.y, Math.max(8, preview.radius), 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(preview.origin.x, preview.origin.y); ctx.lineTo(end.x, end.y); ctx.stroke();
+    } else if (preview.mode === 'self') {
+      ctx.setLineDash([]); ctx.beginPath(); ctx.arc(preview.origin.x, preview.origin.y, preview.radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else {
+      ctx.setLineDash([]); ctx.beginPath(); ctx.arc(preview.position.x, preview.position.y, preview.radius + 8, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(preview.position.x, preview.position.y, 4, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.setLineDash([]);
     ctx.restore();
   }
 

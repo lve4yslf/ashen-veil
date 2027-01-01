@@ -1,3 +1,28 @@
+## [0.9.5] — Phase 8 Preview: Visual & Combat UX
+
+### Character Art & Animation
+- Added a shared `SpriteAnimator`/4×4 atlas contract with idle, walk, attack, skill, dodge and hurt timing.
+- Added original transparent sprite atlases for all four characters: raster sheets for Vanguard, Veilstrider and Thornweaver, plus a hand-authored vector atlas for Hollow Heir.
+- Added character-specific skill impact forms and VFX palettes; ground/entity skill impacts animate at their resolved target position.
+
+### Combat Targeting
+- Added per-skill target placement defaults and global Smart, Cursor, Directional and Lock-selected-target modes.
+- Ground/entity targets are clamped to skill range in the combat controller; cursor preview communicates placement and validity.
+- Added Quick Cast and Confirm Cast. Confirm Cast previews the area/line, left-click confirms, and Escape cancels.
+- Added targeting settings persisted separately in localStorage.
+
+### HUD & Map Readability
+- Re-anchored Vitality to upper-left and made it always visible.
+- Moved FPS and Position into independent upper-right anchors; Character details remain optional below Vitality.
+- Anchored Boss health at top-center and preserved the skill dock at bottom-center.
+- Reworked map node color contrast and symbols for Current, Available, Cleared and Locked states.
+
+### Verification
+- App/source strict TypeScript check passed with a temporary Vitest declaration shim.
+- 15 local runtime integration assertions passed for target resolution, range clamping and sprite atlas frame bounds.
+- HTML ID and static asset scan passed; no missing DOM IDs or static assets.
+- Official `npm run verify`, Vitest CLI and Vite build were not confirmed because `npm ci` timed out and left partial dependencies.
+
 # Changelog — Ashen Veil
 
 All notable changes to **Ashen Veil** are documented in this file.

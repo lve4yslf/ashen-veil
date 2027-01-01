@@ -50,7 +50,7 @@ function actionState(enemy = actionEnemy): GameState {
 }
 function actionInput(overrides: Partial<{
   movement: { x: number; y: number }; aimDirection: { x: number; y: number }; attackHeld: boolean;
-  skillPressed: Array<'q' | 'e' | 'r' | 't'>; dodgePressed: boolean; cycleTarget: boolean;
+  skillPressed: Array<'q' | 'e' | 'r' | 't'>; dodgePressed: boolean; cycleTarget: boolean; cursorWorld?: { x: number; y: number }; targetPlacement?: 'smart' | 'cursor' | 'directional' | 'lock';
 }> = {}) {
   return {
     movement: { x: 0, y: 0 }, aimDirection: { x: 1, y: 0 }, attackHeld: false,
@@ -166,4 +166,22 @@ it('applies equipped cooldown reduction and bonus status stacks to character ski
   const step = controller.step(state, actionInput({ skillPressed: ['q'] }), 0.05, 'advanced');
   expect(step.enemyHits[0]?.statusStacks).toBe(2);
   expect(controller.getCooldowns().q).toBeCloseTo(4.275, 3);
+});
+
+
+it('places Thornweaver ground skills at the cursor and reports the impact point', () => {
+  const controller = new ActionCombatController();
+  const targetEnemy = { ...actionEnemy, position: { x: 680, y: 400 } };
+  const state = { ...actionState(targetEnemy), player: { ...actionPlayer, characterId: 'thornweaver' as const } };
+  const step = controller.step(state, actionInput({ skillPressed: ['e'], cursorWorld: { x: 680, y: 400 } }), 0.05, 'advanced');
+  expect(step.swingTargetPosition).toEqual({ x: 680, y: 400 });
+  expect(step.enemyHits.some((hit) => hit.statusId === 'stun')).toBe(true);
+});
+
+it('clamps out-of-range cursor casts to the skill range', () => {
+  const controller = new ActionCombatController();
+  const state = { ...actionState(), player: { ...actionPlayer, characterId: 'thornweaver' as const } };
+  const step = controller.step(state, actionInput({ skillPressed: ['r'], cursorWorld: { x: 1000, y: 400 } }), 0.05, 'advanced');
+  expect(step.swingTargetPosition?.x).toBeCloseTo(745, 1);
+  expect(step.swingTargetPosition?.y).toBe(400);
 });

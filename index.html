@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#10130f" />
     <meta name="description" content="Ashen Veil — a dark fantasy action roguelike with four playable vessels and real-time combat." />
-    <title>Ashen Veil — The Veil Sanctum</title>
+    <title>Ashen Veil — Visual & Combat UX</title>
   </head>
   <body>
     <main id="app" class="game-shell">
@@ -112,7 +112,7 @@
             <label class="menu-link import-label" for="import-save-input">IMPORT LOCAL SAVE</label>
             <input id="import-save-input" class="visually-hidden" type="file" accept="application/json,.json" />
           </div>
-          <span class="menu-version">VERSION 0.9.0 · THE LAST FRONTIERS</span>
+          <span class="menu-version">VERSION 0.9.5 · VISUAL & COMBAT UX</span>
         </div>
       </section>
 
@@ -131,7 +131,7 @@
         <div class="lore-panel map-panel">
           <header class="modal-heading"><div><span class="eyebrow">BIOME I / ROUTE CHART</span><h2>The Verdant Verge</h2><p>Every passage leads deeper into the old forest.</p></div><button class="close-button" data-close="map-overlay" type="button" aria-label="Close map">×</button></header>
           <div id="route-board" class="route-board"></div>
-          <div class="map-legend"><span><i class="legend-dot current"></i> CURRENT</span><span><i class="legend-dot available"></i> OPEN PATH</span><span><i class="legend-dot cleared"></i> CLEARED</span><span class="map-hint">SELECT AN OPEN NODE TO TRAVEL</span></div>
+          <div class="map-legend"><span><i class="legend-dot current"></i> CURRENT</span><span><i class="legend-dot available"></i> OPEN PATH</span><span><i class="legend-dot cleared"></i> CLEARED</span><span><i class="legend-dot locked"></i> LOCKED</span><span class="map-hint">SELECT AN OPEN NODE TO TRAVEL</span></div>
         </div>
       </section>
 
@@ -183,9 +183,14 @@
           <p class="settings-description" id="combat-mode-summary">Aiming assistance ON · 5% lower player damage</p>
           <label class="combat-mode-option"><input type="radio" name="combat-mode" data-combat-mode="beginner" value="beginner" /><span><strong>Beginner</strong><small>Auto-target and assisted aim. Player damage is reduced by 5%.</small></span></label>
           <label class="combat-mode-option"><input type="radio" name="combat-mode" data-combat-mode="advanced" value="advanced" /><span><strong>Advanced</strong><small>Free mouse aim, manual target selection and full damage.</small></span></label>
+          <div class="settings-subgroup">
+            <div class="setting-row"><span><strong>Target placement</strong><small>How placeable skills follow your cursor</small></span><select id="target-placement-mode" class="setting-select"><option value="smart">Per-skill default</option><option value="cursor">Cursor placement</option><option value="directional">Directional aim</option><option value="lock">Lock selected target</option></select></div>
+            <div class="setting-row"><span><strong>Cast behavior</strong><small>Instant cast or preview before confirming</small></span><select id="cast-behavior-mode" class="setting-select"><option value="quick">Quick Cast</option><option value="confirm">Confirm Cast</option></select></div>
+            <label class="setting-row"><span><strong>Target preview</strong><small>Show skill range and impact shape while confirming</small></span><input id="target-preview-setting" type="checkbox" /></label>
+          </div>
         </section>
-        <section class="settings-box"><div class="settings-box-heading"><div><span class="eyebrow">DISPLAY</span><h2>Game HUD</h2></div><span class="settings-index">02 / 03</span></div><p class="settings-description">The interface is hidden by default. Enable only the information you want to see while exploring.</p>
-          <label class="setting-row"><span><strong>Health bar</strong><small>Current and maximum vitality</small></span><input type="checkbox" data-hud-setting="health" /></label>
+        <section class="settings-box"><div class="settings-box-heading"><div><span class="eyebrow">DISPLAY</span><h2>Game HUD</h2></div><span class="settings-index">02 / 03</span></div><p class="settings-description">Vitality is always anchored for quick reading. Toggle only the optional character, FPS and coordinate details.</p>
+          <div class="setting-row setting-fixed-row"><span><strong>Health bar</strong><small>Anchored at the upper-left · cannot be hidden</small></span><strong class="setting-fixed-value">ALWAYS ON</strong></div>
           <label class="setting-row"><span><strong>Character</strong><small>Name and current level</small></span><input type="checkbox" data-hud-setting="character" /></label>
           <label class="setting-row"><span><strong>FPS counter</strong><small>Rendering frame rate</small></span><input type="checkbox" data-hud-setting="fps" /></label>
           <label class="setting-row"><span><strong>Position</strong><small>Current map tile coordinates</small></span><input type="checkbox" data-hud-setting="position" /></label>

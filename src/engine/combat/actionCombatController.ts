@@ -4,6 +4,7 @@ import { movePlayer } from '../playerMovement';
 import { hasStatus } from './statusSystem';
 import { ENEMY_DEFINITIONS } from '../../data/enemies';
 import { getEquipmentCombatEffects } from '../items/itemEffects';
+import { getSkillTargetingSpec, resolveSkillTargetPosition, type TargetPlacementSetting } from './skillTargeting';
 
 export type CombatMode = 'beginner' | 'advanced';
 export type ActionSkillId = 'q' | 'e' | 'r' | 't';
@@ -17,6 +18,8 @@ export interface ActionInputFrame {
   readonly dodgePressed: boolean;
   readonly cycleTarget: boolean;
   readonly pickTargetWorld?: Vector2 | null;
+  readonly cursorWorld?: Vector2 | null;
+  readonly targetPlacement?: TargetPlacementSetting;
 }
 
 export interface ActionHitIntent {
@@ -58,6 +61,7 @@ export interface ActionCombatStep {
   readonly guardRemaining: number;
   readonly playerInvulnerable: boolean;
   readonly swing: ActionSwingType | null;
+  readonly swingTargetPosition: Vector2 | null;
 }
 
 interface EnemyBrain {
@@ -223,6 +227,7 @@ export class ActionCombatController {
     const enemyHits: ActionHitIntent[] = [];
     const playerHits: PlayerHitIntent[] = [];
     let swing: ActionSwingType | null = null;
+    let swingTargetPosition: Vector2 | null = null;
     const activeEncounter = Boolean(state.combat || encounterStarted);
 
     const characterId = player.characterId ?? 'ashen-vanguard';
@@ -261,7 +266,13 @@ export class ActionCombatController {
         if (skill === 't') {
           if (characterId !== 'hollow-heir' || (player.resonance ?? 0) < 100 || player.specialUsedThisRoom) continue;
           swing = 't';
-          const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 166 + enemy.radius);
+          const specialPlacement = getSkillTargetingSpec(characterId, 't', input.targetPlacement ?? 'smart');
+          const selectedEnemy = livingEnemies.find((enemy) => enemy.id === this.selectedTargetId) ?? nearest;
+          const cursorWorld = mode === 'beginner' && (input.targetPlacement ?? 'smart') !== 'cursor' ? (selectedEnemy?.position ?? input.cursorWorld) : input.cursorWorld;
+          const specialPoint = resolveSkillTargetPosition(player.position, cursorWorld, aimDirection, selectedEnemy?.position, specialPlacement);
+          if (specialPlacement.kind === 'ground' || specialPlacement.kind === 'entity') swingTargetPosition = specialPoint;
+          const center = specialPlacement.kind === 'ground' || specialPlacement.kind === 'entity' ? specialPoint : player.position;
+          const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - center.x, enemy.position.y - center.y) <= specialPlacement.radius + enemy.radius);
           addHits(hits, 2.25, 'corrosion', 2, 4);
           player = { ...player, resonance: 0, specialUsedThisRoom: true };
           this.skillCooldowns.t = 0;
@@ -270,6 +281,13 @@ export class ActionCombatController {
         }
         if (this.skillCooldowns[skill] > 0) continue;
         const skillHitStart = enemyHits.length;
+        const placement = getSkillTargetingSpec(characterId, skill, input.targetPlacement ?? 'smart');
+        const selectedEnemy = livingEnemies.find((enemy) => enemy.id === this.selectedTargetId) ?? nearest;
+        const aimCursor = mode === 'beginner' && (input.targetPlacement ?? 'smart') !== 'cursor'
+          ? (selectedEnemy?.position ?? input.cursorWorld)
+          : input.cursorWorld;
+        const skillPoint = resolveSkillTargetPosition(player.position, aimCursor, aimDirection, selectedEnemy?.position, placement);
+        if (placement.kind === 'ground' || placement.kind === 'entity') swingTargetPosition = skillPoint;
 
         if (skill === 'q') {
           swing = 'q';
@@ -308,14 +326,24 @@ export class ActionCombatController {
             player = { ...player, guarding: true };
             this.skillCooldowns.e = 7.5 * (1 - equipmentEffects.cooldownReduction);
           } else if (characterId === 'veilstrider') {
-            const candidates = livingEnemies.map((enemy) => ({ enemy, distance: Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) }))
-              .filter((entry) => entry.distance <= 134)
-              .sort((a, b) => a.distance - b.distance);
-            const selected = candidates.find((entry) => entry.enemy.id === this.selectedTargetId)?.enemy ?? candidates[0]?.enemy;
-            if (selected) addHits([selected], selected.hp / selected.maxHp <= 0.4 ? 2.05 : 1.72, 'bleed', 1, 3);
+            if (placement.kind === 'ground' || placement.kind === 'entity') {
+              const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - skillPoint.x, enemy.position.y - skillPoint.y) <= placement.radius + enemy.radius);
+              addHits(hits.slice(0, 2), 1.55, 'bleed', 1, 3);
+            } else if (placement.kind === 'directional') {
+              const hits = livingEnemies.filter((enemy) => isWithinArc(player.position, enemy.position, aimDirection, placement.range, .62, enemy.radius));
+              addHits(hits.slice(0, 2), 1.35, 'bleed', 1, 2);
+            } else {
+              const candidates = livingEnemies.map((enemy) => ({ enemy, distance: Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) }))
+                .filter((entry) => entry.distance <= 134)
+                .sort((a, b) => a.distance - b.distance);
+              const selected = candidates.find((entry) => entry.enemy.id === this.selectedTargetId)?.enemy ?? candidates[0]?.enemy;
+              if (selected) { addHits([selected], selected.hp / selected.maxHp <= 0.4 ? 2.05 : 1.72, 'bleed', 1, 3); swingTargetPosition = selected.position; }
+            }
             this.skillCooldowns.e = 6.8 * (1 - equipmentEffects.cooldownReduction);
           } else if (characterId === 'thornweaver') {
-            const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 108 + enemy.radius);
+            const hits = placement.kind === 'directional'
+              ? livingEnemies.filter((enemy) => isWithinArc(player.position, enemy.position, aimDirection, placement.range, .72, enemy.radius))
+              : livingEnemies.filter((enemy) => { const center = placement.kind === 'ground' || placement.kind === 'entity' ? skillPoint : player.position; return Math.hypot(enemy.position.x - center.x, enemy.position.y - center.y) <= placement.radius + enemy.radius; });
             addHits(hits, 0.55, 'stun', 1, 1.5);
             this.skillCooldowns.e = 8.2 * (1 - equipmentEffects.cooldownReduction);
           } else {
@@ -338,11 +366,15 @@ export class ActionCombatController {
             addHits(hits, 1.28, 'bleed', 1, 2);
             this.skillCooldowns.r = 9.6 * (1 - equipmentEffects.cooldownReduction);
           } else if (characterId === 'thornweaver') {
-            const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 116 + enemy.radius);
+            const hits = placement.kind === 'directional'
+              ? livingEnemies.filter((enemy) => isWithinArc(player.position, enemy.position, aimDirection, placement.range, .9, enemy.radius))
+              : livingEnemies.filter((enemy) => { const center = placement.kind === 'ground' || placement.kind === 'entity' ? skillPoint : player.position; return Math.hypot(enemy.position.x - center.x, enemy.position.y - center.y) <= placement.radius + enemy.radius; });
             addHits(hits, 1.48, 'poison', 2, 4);
             this.skillCooldowns.r = 11 * (1 - equipmentEffects.cooldownReduction);
           } else {
-            const hits = livingEnemies.filter((enemy) => Math.hypot(enemy.position.x - player.position.x, enemy.position.y - player.position.y) <= 112 + enemy.radius);
+            const hits = placement.kind === 'directional'
+              ? livingEnemies.filter((enemy) => isWithinArc(player.position, enemy.position, aimDirection, placement.range, .85, enemy.radius))
+              : livingEnemies.filter((enemy) => { const center = placement.kind === 'ground' || placement.kind === 'entity' ? skillPoint : player.position; return Math.hypot(enemy.position.x - center.x, enemy.position.y - center.y) <= placement.radius + enemy.radius; });
             addHits(hits, 1.28, 'stun', 1, 1.5);
             this.skillCooldowns.r = 11.5 * (1 - equipmentEffects.cooldownReduction);
           }
@@ -431,6 +463,7 @@ export class ActionCombatController {
       guardRemaining: this.guardRemaining,
       playerInvulnerable: this.invulnerabilityRemaining > 0,
       swing,
+      swingTargetPosition,
     };
   }
 }
