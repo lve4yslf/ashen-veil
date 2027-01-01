@@ -51,17 +51,19 @@ function renderItemComparison(item: ItemInstance, equipment: EquipmentState): st
   const keys: StatId[] = ['attack', 'armor', 'maxHp', 'critChance', 'critMultiplier'];
   const comparisons = slots.map((slot) => {
     const equipped = equipment[slot];
-    if (!equipped) return `${SLOT_LABELS[slot].toUpperCase()}: EMPTY`;
+    if (!equipped) return `<div class="comparison-line"><b>${escape(SLOT_LABELS[slot].toUpperCase())}</b><span class="comparison-neutral">EMPTY SLOT</span></div>`;
     const current = getItemStatValues(equipped);
     const deltas = keys.map((key) => {
       const difference = (candidate[key] ?? 0) - (current[key] ?? 0);
       if (Math.abs(difference) < 0.0001) return '';
-      const value = key === 'critChance' ? `${Math.round(difference * 100)}%` : `${Number(difference.toFixed(1))}`;
-      return `${STAT_LABELS[key]} ${difference > 0 ? '+' : ''}${value}`;
+      const value = key === 'critChance' ? `${Math.round(Math.abs(difference) * 100)}%` : `${Number(Math.abs(difference).toFixed(1))}`;
+      const direction = difference > 0 ? 'positive' : 'negative';
+      const arrow = difference > 0 ? '▲' : '▼';
+      return `<span class="${direction}">${escape(STAT_LABELS[key])} ${difference > 0 ? '+' : '−'}${value} ${arrow}</span>`;
     }).filter(Boolean);
-    return `${SLOT_LABELS[slot].toUpperCase()}: ${deltas.join(' / ') || 'NO STAT CHANGE'}`;
+    return `<div class="comparison-line"><b>${escape(SLOT_LABELS[slot].toUpperCase())}</b>${deltas.length ? deltas.join('') : '<span class="comparison-neutral">NO STAT CHANGE</span>'}</div>`;
   });
-  return `<div class="item-comparison">${comparisons.map(escape).join('<br/>')}</div>`;
+  return `<div class="item-comparison"><small>COMPARE TO EQUIPPED</small>${comparisons.join('')}</div>`;
 }
 
 
@@ -82,18 +84,51 @@ export interface InventoryViewCallbacks {
   onDiscard(uid: string): void;
 }
 
+export type InventorySlotFilter = 'all' | 'weapon' | 'armor' | 'accessory';
+export type InventoryRarityFilter = 'all' | ItemInstance['rarity'];
+export type InventorySortMode = 'newest' | 'rarity' | 'item-level';
+
+const RARITY_ORDER: Record<ItemInstance['rarity'], number> = { common: 0, uncommon: 1, rare: 2, epic: 3, legendary: 4 };
+
 export class InventoryView {
+  private slotFilter: InventorySlotFilter = 'all';
+  private rarityFilter: InventoryRarityFilter = 'all';
+  private sortMode: InventorySortMode = 'newest';
+
+  setFilters(slot: InventorySlotFilter, rarity: InventoryRarityFilter, sort: InventorySortMode): void {
+    this.slotFilter = slot;
+    this.rarityFilter = rarity;
+    this.sortMode = sort;
+  }
+
   render(state: Readonly<GameState>, meta: Readonly<MetaProgression>, elements: InventoryViewElements, callbacks: InventoryViewCallbacks): void {
     const run = state.run;
     const equipmentOrder: EquipmentSlot[] = ['weapon', 'armor', 'helm', 'gloves', 'boots', 'ring1', 'ring2', 'amulet'];
     elements.equipmentGrid.innerHTML = equipmentOrder.map((slot) => {
       const item = run.equipment[slot];
       const name = item ? getItemName(item) : 'Empty';
-      return `<button class="equipment-slot" type="button" data-unequip="${slot}" ${item && run.inventory.length < run.inventoryCapacity ? '' : 'disabled'}><small>${SLOT_LABELS[slot]}</small><strong>${escape(name)}</strong></button>`;
+      const rarityClass = item ? ` ${getItemRarityClass(item)}` : '';
+      const title = item ? `${name} · ${item.rarity.toUpperCase()} · ILVL ${item.itemLevel}` : `${SLOT_LABELS[slot]} · Empty`;
+      return `<button class="equipment-slot${rarityClass}" type="button" title="${escape(title)}" data-unequip="${slot}" ${item && run.inventory.length < run.inventoryCapacity ? '' : 'disabled'}><small>${SLOT_LABELS[slot]}</small><strong>${escape(name)}</strong></button>`;
     }).join('');
     elements.equipmentGrid.querySelectorAll<HTMLButtonElement>('[data-unequip]').forEach((button) => button.addEventListener('click', () => callbacks.onUnequip(button.dataset.unequip as EquipmentSlot)));
 
-    elements.inventoryGrid.innerHTML = run.inventory.length ? run.inventory.map((item) => this.renderItemCard(item, run.equipment, meta, run.securedThisRun ?? 0)).join('') : `<div class="empty-state">Your pack is empty.<br/>${getBiomeDefinition(run.biomeIndex).name} has yet to offer its relics.</div>`;
+    const visibleItems = run.inventory.filter((item) => {
+      if (this.rarityFilter !== 'all' && item.rarity !== this.rarityFilter) return false;
+      const slot = BASE_ITEMS[item.baseId]?.slot;
+      if (this.slotFilter === 'weapon' && slot !== 'weapon') return false;
+      if (this.slotFilter === 'armor' && !['armor', 'helm', 'gloves', 'boots'].includes(slot ?? '')) return false;
+      if (this.slotFilter === 'accessory' && !['ring', 'amulet'].includes(slot ?? '')) return false;
+      return true;
+    });
+    if (this.sortMode === 'newest') visibleItems.reverse();
+    else if (this.sortMode === 'rarity') visibleItems.sort((a, b) => RARITY_ORDER[b.rarity] - RARITY_ORDER[a.rarity] || b.itemLevel - a.itemLevel);
+    else visibleItems.sort((a, b) => b.itemLevel - a.itemLevel || RARITY_ORDER[b.rarity] - RARITY_ORDER[a.rarity]);
+    elements.inventoryGrid.innerHTML = visibleItems.length
+      ? visibleItems.map((item) => this.renderItemCard(item, run.equipment, meta, run.securedThisRun ?? 0)).join('')
+      : run.inventory.length
+        ? '<div class="empty-state">No relics match these filters.</div>'
+        : `<div class="empty-state">Your pack is empty.<br/>${getBiomeDefinition(run.biomeIndex).name} has yet to offer its relics.</div>`;
     elements.inventoryGrid.querySelectorAll<HTMLButtonElement>('[data-equip]').forEach((button) => button.addEventListener('click', () => callbacks.onEquip(button.dataset.equip ?? '')));
     elements.inventoryGrid.querySelectorAll<HTMLButtonElement>('[data-equip-ring]').forEach((button) => button.addEventListener('click', () => callbacks.onEquipRing(button.dataset.equipRing ?? '', button.dataset.ringSlot as 'ring1' | 'ring2')));
     elements.inventoryGrid.querySelectorAll<HTMLButtonElement>('[data-discard]').forEach((button) => button.addEventListener('click', () => callbacks.onDiscard(button.dataset.discard ?? '')));

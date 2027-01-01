@@ -32,7 +32,7 @@ const BIOME_STORAGE_KEY = 'ashen-veil.biome.v1';
 const DEFAULT_HUD: HudPreferences = { health: true, character: true, fps: false, position: false };
 type CastBehavior = 'quick' | 'confirm';
 const ROOM_SYMBOLS: Record<string, string> = { start: '⌂', combat: '⚔', treasure: '◇', event: '✧', rest: '♨', elite: '♜', boss: '☠' };
-const ROOM_ICON_PATHS: Partial<Record<RoomNode['type'], string>> = { combat: '/assets/ui/icons/sword.png', treasure: '/assets/ui/icons/chest.png', event: '/assets/ui/icons/potion.png', rest: '/assets/ui/icons/campfire.png', elite: '/assets/ui/icons/shield.png', boss: '/assets/ui/icons/skull.png' };
+const ROOM_ICON_PATHS: Partial<Record<RoomNode['type'], string>> = { combat: '/assets/ui/icons/sword.png', treasure: '/assets/ui/icons/chest.png', event: '/assets/ui/icons/potion.png', rest: '/assets/ui/icons/campfire.png', elite: '/assets/ui/icons/skull.png', boss: '/assets/ui/icons/skull.png' };
 
 function getElement<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -156,6 +156,7 @@ export class GameApp {
   private mapDismissedForRoom: string | null = null;
   private choiceDismissedForRoom: string | null = null;
   private menuOpen = true;
+  private lastHudHealthRatio = 1;
   private playing = false;
   private canContinue = false;
   private canPersist = false;
@@ -179,6 +180,9 @@ export class GameApp {
     this.audio.setEnabled(this.audioEnabled);
     this.input = new InputManager(() => this.handleEscapeKey());
     this.bindEvents();
+    this.setMenuPage('title');
+    this.setActiveTab('settings', 'combat');
+    this.setActiveTab('hub', 'rites');
     getElement<HTMLElement>('combat-mode-summary').textContent = this.combatMode === 'beginner'
       ? 'Aiming assistance ON · 5% lower player damage'
       : 'Free aim and target selection · full player damage';
@@ -211,6 +215,9 @@ export class GameApp {
   private bindEvents(): void {
     this.settingsButton.addEventListener('click', () => this.openSettings(false));
     getElement<HTMLButtonElement>('settings-close').addEventListener('click', () => this.closeSettings());
+    getElement<HTMLButtonElement>('menu-settings-button').addEventListener('click', () => this.openSettings(false));
+    getElement<HTMLButtonElement>('open-expedition-setup').addEventListener('click', () => this.setMenuPage('setup'));
+    getElement<HTMLButtonElement>('menu-back-button').addEventListener('click', () => this.setMenuPage('title'));
     this.canvas.addEventListener('pointermove', this.onCanvasPointerMove);
     this.canvas.addEventListener('pointerdown', this.onCanvasPointerDown);
     this.canvas.addEventListener('contextmenu', this.onCanvasContextMenu);
@@ -233,7 +240,36 @@ export class GameApp {
     this.fullscreenButton.addEventListener('click', () => { void this.toggleFullscreen(); });
     getElement<HTMLButtonElement>('map-button').addEventListener('click', () => this.toggleMap());
     getElement<HTMLButtonElement>('inventory-button').addEventListener('click', () => this.toggleInventory());
+    const inventorySlotFilter = getElement<HTMLSelectElement>('inventory-slot-filter');
+    const inventoryRarityFilter = getElement<HTMLSelectElement>('inventory-rarity-filter');
+    const inventorySort = getElement<HTMLSelectElement>('inventory-sort');
+    const applyInventoryFilters = (): void => {
+      this.inventoryView.setFilters(
+        inventorySlotFilter.value as import('./ui/views/InventoryView').InventorySlotFilter,
+        inventoryRarityFilter.value as import('./ui/views/InventoryView').InventoryRarityFilter,
+        inventorySort.value as import('./ui/views/InventoryView').InventorySortMode,
+      );
+      if (this.inventoryOpen) this.renderInventory(this.store.getState());
+    };
+    inventorySlotFilter.addEventListener('change', applyInventoryFilters);
+    inventoryRarityFilter.addEventListener('change', applyInventoryFilters);
+    inventorySort.addEventListener('change', applyInventoryFilters);
     getElement<HTMLButtonElement>('new-run-button').addEventListener('click', () => this.startNewRun());
+    document.querySelectorAll<HTMLButtonElement>('[data-tab-group][data-tab-target]').forEach((button) => {
+      button.addEventListener('click', () => this.setActiveTab(button.dataset.tabGroup ?? '', button.dataset.tabTarget ?? ''));
+      button.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        const group = button.dataset.tabGroup ?? '';
+        const tabs = [...document.querySelectorAll<HTMLButtonElement>(`[data-tab-group="${group}"][data-tab-target]`)];
+        if (!tabs.length) return;
+        const index = tabs.indexOf(button);
+        const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+          : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+        event.preventDefault();
+        tabs[nextIndex]?.focus();
+        this.setActiveTab(group, tabs[nextIndex]?.dataset.tabTarget ?? '');
+      });
+    });
     getElement<HTMLButtonElement>('endless-rift-button').addEventListener('click', () => this.startEndlessRift());
     getElement<HTMLButtonElement>('hub-button').addEventListener('click', () => this.openHub());
     getElement<HTMLButtonElement>('hub-close').addEventListener('click', () => this.closeHub());
@@ -343,6 +379,25 @@ export class GameApp {
     });
   }
 
+  private setMenuPage(page: 'title' | 'setup'): void {
+    getElement<HTMLElement>('title-screen-content').classList.toggle('hidden', page !== 'title');
+    getElement<HTMLElement>('expedition-setup').classList.toggle('hidden', page !== 'setup');
+    getElement<HTMLElement>('main-menu').classList.toggle('setup-active', page === 'setup');
+  }
+
+  private setActiveTab(group: string, target: string): void {
+    if (!group || !target) return;
+    document.querySelectorAll<HTMLButtonElement>(`[data-tab-group="${group}"][data-tab-target]`).forEach((button) => {
+      const active = button.dataset.tabTarget === target;
+      button.classList.toggle('selected', active);
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
+    });
+    document.querySelectorAll<HTMLElement>(`[data-tab-panel^="${group}:"]`).forEach((panel) => {
+      panel.classList.toggle('hidden', panel.dataset.tabPanel !== `${group}:${target}`);
+    });
+  }
+
   private startNewRun(): void {
     if (!this.persistenceReady) return;
     if (this.canContinue && !window.confirm('Start a new expedition? Your current local run will be replaced.')) return;
@@ -389,6 +444,7 @@ export class GameApp {
     this.playing = false;
     this.menuOpen = true;
     this.canContinue = false;
+    this.setMenuPage('title');
     getElement<HTMLElement>('main-menu').classList.remove('hidden');
     getElement<HTMLButtonElement>('continue-button').classList.add('hidden');
     getElement<HTMLButtonElement>('menu-export-button').classList.add('hidden');
@@ -406,6 +462,7 @@ export class GameApp {
     this.playing = false;
     this.menuOpen = true;
     this.canContinue = true;
+    this.setMenuPage('title');
     getElement<HTMLElement>('victory-overlay').classList.add('hidden');
     getElement<HTMLElement>('main-menu').classList.remove('hidden');
     getElement<HTMLButtonElement>('continue-button').classList.remove('hidden');
@@ -581,6 +638,7 @@ export class GameApp {
 
   private openHub(): void {
     if (this.playing) return;
+    this.setActiveTab('hub', 'rites');
     this.hubOpen = true;
     this.renderHub();
     getElement<HTMLElement>('hub-overlay').classList.remove('hidden');
@@ -658,6 +716,7 @@ export class GameApp {
 
   private openSettings(requestFullscreen: boolean): void {
     if (this.settingsOpen) return;
+    this.setActiveTab('settings', 'combat');
     this.settingsOpen = true;
     this.attackHeld = false;
     this.pendingSkills = [];
@@ -733,8 +792,8 @@ export class GameApp {
     for (const key of Object.keys(visibility) as HudKey[]) {
       visibility[key].classList.toggle('hidden', key !== 'health' && !this.hudPreferences[key]);
     }
-    this.gameHud.classList.remove('hidden');
-    this.gameHud.setAttribute('aria-hidden', 'false');
+    this.gameHud.classList.toggle('hidden', !this.playing);
+    this.gameHud.setAttribute('aria-hidden', String(!this.playing));
   }
 
   private resetPlayerPosition(): void {
@@ -783,9 +842,14 @@ export class GameApp {
     const menuSignature = `${(menuMeta.unlockedBiomeIndices ?? [1]).join(',')}|${menuMeta.endgameUnlocked === true}|${menuMeta.bestRiftDepth ?? 0}`;
     if (menuSignature !== this.lastMetaMenuSignature) { this.lastMetaMenuSignature = menuSignature; this.updateBiomeSelection(); }
     getElement<HTMLElement>('world-tools').classList.toggle('hidden', !this.playing);
+    this.settingsButton.classList.toggle('hidden', !this.playing);
     const healthRatio = Math.max(0, state.player.hp / state.player.maxHp);
     const healthBar = getElement<HTMLElement>('hud-health-fill');
     healthBar.classList.toggle('low-health', healthRatio <= 0.3);
+    const portrait = getElement<HTMLImageElement>('hud-player-portrait');
+    const portraitSrc = getCharacterDefinition(state.player.characterId).portrait;
+    if (portrait.getAttribute('src') !== portraitSrc) portrait.src = portraitSrc;
+    this.healthHud.style.setProperty('--hud-portrait', `url("${portraitSrc}")`);
     updatePlayerHud(state, {
       characterName: getElement<HTMLElement>('hud-character-name'),
       characterLevel: getElement<HTMLElement>('hud-character-level'),
@@ -794,6 +858,7 @@ export class GameApp {
       healthValue: getElement<HTMLElement>('hud-health-value'),
       healthFill: healthBar,
     });
+    this.updateHudHealthTrail(healthRatio);
     const goldEl = document.getElementById('hud-gold-value');
     if (goldEl) goldEl.textContent = `${state.run.gold} G`;
     if (this.playing && state.player.level > this.lastLevel) {
@@ -814,6 +879,24 @@ export class GameApp {
     if (this.inventoryOpen) this.renderInventory(state);
     if (this.rewardOpen) this.renderRewards(state);
     if (this.playing) this.updateAutomaticPanels(state);
+  }
+
+  private updateHudHealthTrail(ratio: number): void {
+    const trail = getElement<HTMLElement>('hud-health-trail');
+    const next = Math.max(0, Math.min(1, ratio)) * 100;
+    const previous = this.lastHudHealthRatio * 100;
+    if (next < previous) {
+      trail.style.transition = 'none';
+      trail.style.width = `${previous}%`;
+      requestAnimationFrame(() => {
+        trail.style.transition = 'width .52s .28s cubic-bezier(.18,.68,.26,1)';
+        trail.style.width = `${next}%`;
+      });
+    } else {
+      trail.style.transition = 'width .24s ease-out';
+      trail.style.width = `${next}%`;
+    }
+    this.lastHudHealthRatio = Math.max(0, Math.min(1, ratio));
   }
 
   private updateAutomaticPanels(state: Readonly<GameState>): void {
@@ -916,12 +999,17 @@ export class GameApp {
     const yAt = (y: number): number => 150 + (y - 2) * 65;
     const lineMarkup = state.run.rooms.flatMap((room) => room.nextRoomIds.map((nextId) => {
       const target = byId.get(nextId);
-      return target ? `<line x1="${xAt(room.x)}" y1="${yAt(room.y)}" x2="${xAt(target.x)}" y2="${yAt(target.y)}" />` : '';
+      if (!target) return '';
+      const routeClass = room.cleared && target.cleared
+        ? 'route-cleared'
+        : (room.id === current?.id || available.has(target.id) ? 'route-open' : 'route-locked');
+      return `<line class="${routeClass}" x1="${xAt(room.x)}" y1="${yAt(room.y)}" x2="${xAt(target.x)}" y2="${yAt(target.y)}" />`;
     })).join('');
     const nodeMarkup = state.run.rooms.map((room) => {
       const isCurrent = room.id === current?.id;
       const isAvailable = available.has(room.id);
-      const classes = ['map-node', isCurrent ? 'current' : '', room.cleared ? 'cleared' : '', isAvailable && !room.cleared ? 'available' : ''].filter(Boolean).join(' ');
+      const isLocked = !isCurrent && !room.cleared && !isAvailable;
+      const classes = ['map-node', isCurrent ? 'current' : '', room.cleared ? 'cleared' : '', isAvailable && !room.cleared ? 'available' : '', isLocked ? 'locked' : ''].filter(Boolean).join(' ');
       const x = 8 + room.x * 16.2;
       const y = 50 + (room.y - 2) * 22;
       const status = isCurrent ? 'Current room' : room.cleared ? 'Cleared' : isAvailable ? 'Open path' : 'Unexplored';

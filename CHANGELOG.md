@@ -1,3 +1,37 @@
+# Changelog — Ashen Veil
+
+All notable changes to **Ashen Veil** are documented in this file.
+
+## [0.10.0] — UI Redesign: Dark Fantasy Action RPG (Specification 2)
+
+### Implemented
+- Split the title screen from Expedition Setup. The title now focuses on Continue, Begin/Choose Expedition, Sanctum and Settings; character and biome choices live on the setup screen.
+- Rebuilt functional panels with the existing stone/parchment/header art, a consistent dark-fantasy palette, Cinzel/Inter/IBM Plex Mono typography tokens, clearer button states and reduced glass-style blur.
+- Added anchored HUD regions: Vitality stays visible during gameplay; character details are optional; FPS and coordinates are independently positioned; Boss health remains top-centre; skill dock remains bottom-centre.
+- Added a delayed health trail and a character portrait medallion to the Vitality frame.
+- Reworked the Inventory into a three-column character overview / equipment / carried-pack layout, with rarity styling and item detail/stat comparison retained.
+- Added tab navigation for Sanctum and Settings, including arrow-key/Home/End tab switching and ARIA tab semantics.
+- Reworked map node contrast and Current / Available / Cleared / Locked state symbols, route contrast, and room icon presentation.
+- Replaced the mismatched toolbar pictograms with purpose-drawn Map and Inventory SVG icons.
+- Raised small functional UI text to an 11px minimum on gameplay panels and menus; added reduced-motion handling for selected UI animations.
+- Updated package/menu version to 0.10.0.
+
+### Scope decisions and deferred dependencies
+- Inventory remains run-scoped and the Sanctum still uses `stash` plus `preparedItems`. The permanent shared inventory from Specification 1 is not simulated in this build.
+- All four currently playable characters remain selectable. Story-locked character unlocks and Party Dock are deferred until the story/party data model exists.
+- The existing room-choice/event flow is styled as an RPG panel, but no new story-event trigger or character-unlock dialogue is fabricated.
+- The new layout keeps current combat, save, biome, rewards and defeat semantics unchanged.
+- Font files are still loaded from the existing Google Fonts CSS import; Georgia/system fallbacks remain available offline. Fonts have not been redistributed inside the project.
+
+### Verification
+- App/source strict TypeScript check passed using a temporary config with project-equivalent strict flags and no test-file inclusion.
+- Static HTML scan: 115 unique IDs; all 104 static `getElement(...)` references resolve.
+- Static asset scan: 31 explicit `/assets/...` references resolve; generated skill-icon paths are dynamic and resolve from the existing skill catalog.
+- CSS parsed successfully with PostCSS.
+- Official `npm run verify`, Vitest and Vite production build could not be run: the available `node_modules` is incomplete after npm registry/install timeout.
+
+---
+
 ## [0.9.5] — Phase 8 Preview: Visual & Combat UX
 
 ### Character Art & Animation

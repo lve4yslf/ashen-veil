@@ -1,8 +1,33 @@
-# ASHEN VEIL — v0.9.5: Visual & Combat UX
+# ASHEN VEIL — v0.10.0: Dark Fantasy UI Redesign
 
 A 2D top-down dark-fantasy action roguelike built with TypeScript, Vite and Canvas 2D.
 
 This build completes the six-biome campaign and adds the Endless Rift endgame loop. It is based on the user-provided v0.7.0 source, carrying forward the Phase 5.5 hardening, Phase 6 world expansion and v0.7.0 Complete Basic Game Polish.
+
+## v0.10.0 — UI Redesign
+
+This build implements the independent parts of the second supplied specification first, while preserving the existing v0.9.5 gameplay/save model:
+
+- Full-screen Title Screen separated from the two-column Expedition Setup.
+- Dark-fantasy design tokens and reused stone, parchment, header-ribbon, health-frame and rarity-slot assets.
+- Anchored gameplay HUD with always-visible Vitality, optional Character details, optional FPS/Position, top-centre Boss health and bottom-centre skill dock.
+- Three-column Inventory: character overview, equipment and the existing run-scoped carried pack.
+- Tabbed Veil Sanctum and Settings, with keyboard-accessible tab switching.
+- Higher-contrast map states and improved icons for route nodes and top-right tools.
+- Delayed HP trail, clearer rarity presentation and reduced-motion support for selected UI animations.
+
+**Important scope boundary:** this is a UI release, not the Persistent Loot & Party release. Inventory is still run-scoped; Sanctum still uses its existing Stash and Prepared Relics. The four existing characters remain selectable. Story-based unlocks, party swapping and the permanent shared inventory are reserved for implementation of Specification 1 so the UI does not imply gameplay rules that do not exist yet.
+
+### Run locally
+
+```powershell
+npm install
+npm run verify
+npm run dev
+```
+
+The project currently imports Cinzel, Inter and IBM Plex Mono through the existing Google Fonts CSS URL, with local system fallbacks. The font binaries are not bundled, so the fallback fonts are used without an internet connection.
+
 
 ## Phase 7 highlights
 
